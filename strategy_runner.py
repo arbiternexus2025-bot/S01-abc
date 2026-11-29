@@ -1,7 +1,7 @@
 """
 EDGE LAB LIVE — L5R5 Structure Scanner
 ======================================
-Markets : XAUUSD · EURUSD
+Markets : XAUUSD · USDJPY
 TF      : M15 only
 
 Pattern (confirmed L5R5 pivots):
@@ -12,7 +12,7 @@ from __future__ import annotations
 from data_feed import get_ohlc, clear_cache
 from structure_engine import scan_structure
 
-MARKETS = ["XAUUSD", "EURUSD"]
+MARKETS = ["XAUUSD", "USDJPY"]
 TIMEFRAMES = ["M15"]
 
 
@@ -23,7 +23,7 @@ def check_all():
 
     total = len(MARKETS) * len(TIMEFRAMES)
     idx = 0
-    print("  ── L5R5 STRUCTURE  ·  XAUUSD + EURUSD  ·  M15 ──", flush=True)
+    print("  ── L5R5 STRUCTURE  ·  XAUUSD + USDJPY  ·  M15 ──", flush=True)
 
     for market in MARKETS:
         for tf in TIMEFRAMES:

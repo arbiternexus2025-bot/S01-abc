@@ -1,7 +1,7 @@
 """
 ================================================================================
   EDGE LAB LIVE  ·  L5R5 MARKET STRUCTURE
-  XAUUSD + EURUSD  ·  M15 only
+  XAUUSD + USDJPY  ·  M15 only
 
   SELL → H1 → L1 → Lower High (H2) → Lower Low (L2)
   BUY  → L1 → H1 → Higher Low (L2) → Higher High (H2)
@@ -22,7 +22,7 @@ app = Flask(__name__)
 @app.route("/")
 @app.route("/health")
 def health():
-    return "EDGE LAB · L5R5 XAU+EUR M15 OK", 200
+    return "EDGE LAB · L5R5 XAU+JPY M15 OK", 200
 
 
 SCAN_EVERY = 45
