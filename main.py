@@ -1,20 +1,30 @@
 """
 ================================================================================
-  EDGE LAB LIVE  ·  L5R5 MARKET STRUCTURE
-  XAUUSD + USDJPY  ·  M15 only
+  CHAMPION BOT v2  ·  0.50 FIB L-STRUCTURE
+  Data: biquote.io (MT5 spot feed)
 
-  SELL → H1 → L1 → Lower High (H2) → Lower Low (L2)
-  BUY  → L1 → H1 → Higher Low (L2) → Higher High (H2)
+  Targets:
+    XAUUSD  M1  L5R5
+    XAUUSD  M5  L5R5
+    XAUUSD  H1  L5R5
+    USDJPY  H1  L4R4
+    EURUSD  H1  L4R4
 
-  Pivot L5R5 · no look-ahead · no duplicate structure alerts
+  Entry : 0.50 retrace of 0.0 → 1.0 leg
+  SL    : 0.607
+  TP1   : 0.27   (close 100% here — Rule 3)
+  Inval : M1 close past 0.0 (L2 for SELL / H2 for BUY)
 ================================================================================
 """
-from flask import Flask
+from __future__ import annotations
 import time
 import threading
 from datetime import datetime, timezone
+
+from flask import Flask
+
 from telegram_bot import send_alert
-from strategy_runner import check_all, select_best, MARKETS, TIMEFRAMES
+from strategy_runner import check_all, TARGETS
 
 app = Flask(__name__)
 
@@ -22,132 +32,115 @@ app = Flask(__name__)
 @app.route("/")
 @app.route("/health")
 def health():
-    return "EDGE LAB · L5R5 XAU+JPY M15 OK", 200
+    return "CHAMPION BOT v2 · 0.50 FIB L-STRUCTURE OK", 200
 
 
-SCAN_EVERY = 45
-STRUCTURE_COOLDOWN = 6 * 3600
+SCAN_EVERY       = 180           # 3-minute scan cycle
+ALERT_COOLDOWN   = 6 * 3600      # 6h per fingerprint
+LOOP_TICK        = 8             # seconds between inner-loop ticks
+
+# fingerprint -> last sent ts
+_last_alert: dict = {}
 
 
-def _fmt(x):
-    if x is None:
-        return "—"
-    return f"<code>{x}</code>"
-
-
-def format_structure(s):
-    is_buy = s["type"] == "BUY"
-    colour = "🟢" if is_buy else "🔴"
-    title = "BUY STRUCTURE" if is_buy else "SELL STRUCTURE"
-    arrow = "▲ BULLISH" if is_buy else "▼ BEARISH"
-
-    if is_buy:
-        story = (
-            "Sequence confirmed on M15 (L5R5 pivots):\n"
-            f"L1 {_fmt(s['L1'])} → H1 {_fmt(s['H1'])} → "
-            f"Higher Low L2 {_fmt(s['L2'])} → Higher High H2 {_fmt(s['H2'])}"
-        )
-        levels = f"""• L1 (first low): {_fmt(s['L1'])}
-• H1 (first high): {_fmt(s['H1'])}
-• L2 (higher low): {_fmt(s['L2'])}
-• H2 (higher high): {_fmt(s['H2'])}"""
-        action = (
-            f"Bullish structure is complete. Bias stays long while price holds "
-            f"above {_fmt(s['invalidation'])}. A break and close back below that "
-            "level weakens the structure."
-        )
-    else:
-        story = (
-            "Sequence confirmed on M15 (L5R5 pivots):\n"
-            f"H1 {_fmt(s['H1'])} → L1 {_fmt(s['L1'])} → "
-            f"Lower High H2 {_fmt(s['H2'])} → Lower Low L2 {_fmt(s['L2'])}"
-        )
-        levels = f"""• H1 (first high): {_fmt(s['H1'])}
-• L1 (first low): {_fmt(s['L1'])}
-• H2 (lower high): {_fmt(s['H2'])}
-• L2 (lower low): {_fmt(s['L2'])}"""
-        action = (
-            f"Bearish structure is complete. Bias stays short while price holds "
-            f"below {_fmt(s['invalidation'])}. A break and close back above that "
-            "level weakens the structure."
-        )
+# ────────────────────────────────────────────────────────────────────────
+# ALERT FORMATTER
+# ────────────────────────────────────────────────────────────────────────
+def format_setup(s: dict) -> str:
+    d = s["digits"]
+    emoji = "🔴" if s["type"] == "SELL" else "🟢"
+    arrow = "▼" if s["type"] == "SELL" else "▲"
+    inval_dir = "ABOVE" if s["type"] == "SELL" else "BELOW"
 
     return f"""
-🏛 <b>L5R5 STRUCTURE</b>  ·  <b>{title}</b>
+{emoji} <b>{s['market']} {s['tf']} SETUP</b> {emoji}
+Pivot: <b>{s['pivot_label']}</b>
 
 ━━━━━━━━━━━━━━━━━━━━
-<b>{s['market']}</b>   ·   <b>M15</b>
-{colour}  <b>{arrow}</b>
+{arrow} <b>{s['type']}</b>  ·  Leg <code>{s['leg_size']:.{d}f}</code>
 ━━━━━━━━━━━━━━━━━━━━
 
-{story}
+🎯 Entry:       <code>{s['entry']:.{d}f}</code>   (0.50)
+🛑 Stop Loss:   <code>{s['sl']:.{d}f}</code>   (0.607)
+💰 Take Profit: <code>{s['tp1']:.{d}f}</code>   (0.27 — close 100%)
 
-📍 <b>STRUCTURE LEVELS</b>
-{levels}
+Last close: <code>{s['last_close']:.{d}f}</code>
 
-Last close: {_fmt(s['last_close'])}
-Pivot: <b>{s['pivot']}</b>  ·  Confirmed {s['age_bars']} bar(s) ago
+⚠️ <b>Trigger</b>
+Drop to <b>M1</b> and enter when price touches <code>{s['entry']:.{d}f}</code>.
 
-🔥 <b>WHAT TO DO</b>
-{action}
-This is a <b>structure alert</b>, not an auto entry. Wait for your own entry model.
+❌ <b>Invalidation</b>
+Cancel if an M1 candle CLOSES <b>{inval_dir}</b> <code>{s['inval']:.{d}f}</code> ({s['inval_name']}).
+
+<i>Structure confirmed at {s['time']}</i>
 """.strip()
 
 
+# ────────────────────────────────────────────────────────────────────────
+# SCANNER LOOP
+# ────────────────────────────────────────────────────────────────────────
 def run_loop():
     print("=" * 64, flush=True)
-    print("  ██  EDGE LAB LIVE  ·  L5R5 STRUCTURE  ██", flush=True)
-    print("  SELL: H1→L1→LH(H2)→LL(L2)", flush=True)
-    print("  BUY : L1→H1→HL(L2)→HH(H2)", flush=True)
+    print("  ██  CHAMPION BOT v2  ·  0.50 FIB L-STRUCTURE  ██", flush=True)
+    print("  Data: biquote.io (MT5 spot feed)", flush=True)
     print("=" * 64, flush=True)
-    print(f"  Markets : {', '.join(MARKETS)}", flush=True)
-    print(f"  TF      : {', '.join(TIMEFRAMES)}", flush=True)
-    print(f"  Combos  : {len(MARKETS) * len(TIMEFRAMES)}", flush=True)
-    print(f"  Poll    : every {SCAN_EVERY}s", flush=True)
+    for t in TARGETS:
+        print(f"  • {t['market']:7s} {t['tf']:3s}  L{t['piv']}R{t['piv']}", flush=True)
+    print(f"  Poll : every {SCAN_EVERY}s", flush=True)
+    print(f"  Cool : {ALERT_COOLDOWN // 3600}h per fingerprint", flush=True)
     print("=" * 64, flush=True)
 
-    last_alert = {}
     last_scan = 0.0
     cycle = 0
 
     while True:
         try:
             now = time.time()
-            utc = datetime.now(timezone.utc)
             if now - last_scan >= SCAN_EVERY:
                 cycle += 1
+                utc = datetime.now(timezone.utc)
                 print(f"\n{'═' * 64}", flush=True)
                 print(f"  CYCLE #{cycle}  ·  {utc.strftime('%Y-%m-%d %H:%M:%S')} UTC", flush=True)
                 print(f"{'═' * 64}", flush=True)
+
                 t0 = time.time()
-                signals = select_best(check_all())
+                setups = check_all()
                 print(f"  Cycle time: {time.time() - t0:.1f}s", flush=True)
                 last_scan = now
 
-                if not signals:
-                    print("  No new structure this cycle.", flush=True)
-                for s in signals:
+                if not setups:
+                    print("  No new setup this cycle.", flush=True)
+
+                for s in setups:
                     key = s["key"]
-                    if now - last_alert.get(key, 0) > STRUCTURE_COOLDOWN:
-                        if send_alert(format_structure(s)):
-                            last_alert[key] = now
+                    elapsed = now - _last_alert.get(key, 0)
+                    if elapsed > ALERT_COOLDOWN:
+                        if send_alert(format_setup(s)):
+                            _last_alert[key] = now
                             print(
-                                f"  ★ TELEGRAM  {s['market']} M15 {s['type']}",
+                                f"  ★ TELEGRAM  {s['market']} {s['tf']} {s['type']}  "
+                                f"entry={s['entry']:.{s['digits']}f}",
                                 flush=True,
                             )
                     else:
-                        remain = int(STRUCTURE_COOLDOWN - (now - last_alert.get(key, 0)))
+                        remain = int(ALERT_COOLDOWN - elapsed)
                         print(
-                            f"  · cooldown  {s['market']} {s['type']}  {remain // 60}m left",
+                            f"  · cooldown  {s['market']} {s['tf']} {s['type']}  "
+                            f"{remain // 60}m left",
                             flush=True,
                         )
+
                 print(f"  Next poll in ~{SCAN_EVERY}s", flush=True)
-            time.sleep(8)
+
+            time.sleep(LOOP_TICK)
         except Exception as e:
             print(f"  LOOP ERROR: {e}", flush=True)
             time.sleep(20)
 
 
+# ────────────────────────────────────────────────────────────────────────
+# ENTRYPOINT
+# ────────────────────────────────────────────────────────────────────────
 if __name__ == "__main__":
     threading.Thread(target=run_loop, daemon=True).start()
     app.run(host="0.0.0.0", port=10000)
