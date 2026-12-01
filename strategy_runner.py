@@ -1,88 +1,70 @@
-"""
-CHAMPION BOT — target runner
-============================
-Iterates the 5 champion targets, calls the engine, returns all setups found.
-"""
+"""Scan the 5 champion 0.50 Fib L-Structure routes."""
 from __future__ import annotations
-
 from data_feed import get_ohlc, clear_cache
-from structure_engine import scan_structure
-
-# ────────────────────────────────────────────────────────────────────────
-# THE 5 CHAMPION TARGETS
-# ────────────────────────────────────────────────────────────────────────
-TARGETS = [
-    # Gold — three timeframes, L5R5
-    {"market": "XAUUSD", "tf": "M1", "piv": 5, "digits": 2, "min_leg": 3.0},
-    {"market": "XAUUSD", "tf": "M5", "piv": 5, "digits": 2, "min_leg": 3.0},
-    {"market": "XAUUSD", "tf": "H1", "piv": 5, "digits": 2, "min_leg": 3.0},
-    # FX — H1, L4R4
-    {"market": "USDJPY", "tf": "H1", "piv": 4, "digits": 3, "min_leg": 0.015},
-    {"market": "EURUSD", "tf": "H1", "piv": 4, "digits": 5, "min_leg": 0.0015},
-]
-
-BARS_TO_FETCH = 400
+from champion_engine import detect_setup, CHAMPIONS
 
 
 def check_all():
-    """
-    Scan every target once. Returns list of setup dicts (0..5 typically).
-    """
+    results = []
+    stats = {"SETUP": 0, "no_data": 0, "quiet": 0, "error": 0, "scanned": 0}
     clear_cache()
-    setups = []
-    stats = {"scanned": 0, "setup": 0, "no_data": 0, "quiet": 0, "error": 0}
 
-    total = len(TARGETS)
-    print(f"  ── CHAMPION SCAN  ·  {total} targets  ──", flush=True)
+    total = len(CHAMPIONS)
+    print("  ── 0.50 FIB L-STRUCTURE  ·  5 CHAMPIONS ──", flush=True)
 
-    for idx, target in enumerate(TARGETS, start=1):
+    for i, ch in enumerate(CHAMPIONS, 1):
         stats["scanned"] += 1
-        tag = (
-            f"[{idx}/{total}] "
-            f"{target['market']:7s} {target['tf']:3s}  "
-            f"L{target['piv']}R{target['piv']}"
-        )
+        market, tf, piv = ch["market"], ch["tf"], ch["piv"]
+        tag = f"[{i}/{total}] {market:7s} {tf:3s} L{piv}R{piv}"
         try:
-            ohlc = get_ohlc(target["market"], target["tf"], limit=BARS_TO_FETCH)
+            ohlc = get_ohlc(market, tf)
             if ohlc is None:
                 print(f"  {tag}  ·  NO DATA", flush=True)
                 stats["no_data"] += 1
                 continue
-
-            sigs = scan_structure(
-                ohlc,
-                market=target["market"],
-                tf=target["tf"],
-                piv=target["piv"],
-                min_leg=target["min_leg"],
-            )
-
-            if not sigs:
+            setup = detect_setup(ohlc, market, tf, piv)
+            if setup is None:
                 print(f"  {tag}  ·  quiet  ({len(ohlc['close'])} bars)", flush=True)
                 stats["quiet"] += 1
                 continue
-
-            for s in sigs:
-                print(
-                    f"  {tag}  ★ {s['type']:4s}  "
-                    f"entry={s['entry']:.{s['digits']}f}  "
-                    f"sl={s['sl']:.{s['digits']}f}  "
-                    f"tp={s['tp1']:.{s['digits']}f}  "
-                    f"leg={s['leg_size']:.{s['digits']}f}",
-                    flush=True,
-                )
-                setups.append(s)
-                stats["setup"] += 1
-
+            print(
+                f"  {tag}  🎯 {setup['type']:4s}  "
+                f"E={setup['entry']} SL={setup['sl']} TP={setup['tp1']}  "
+                f"age={setup['age_bars']}",
+                flush=True,
+            )
+            results.append(setup)
+            stats["SETUP"] += 1
         except Exception as e:
             print(f"  {tag}  ·  ERROR  {e}", flush=True)
             stats["error"] += 1
 
     print("-" * 64, flush=True)
     print(
-        f"  SUMMARY  scanned={stats['scanned']}  setups={stats['setup']}  "
+        f"  SUMMARY  scanned={stats['scanned']}  SETUP={stats['SETUP']}  "
         f"quiet={stats['quiet']}  no_data={stats['no_data']}  error={stats['error']}",
         flush=True,
     )
     print("-" * 64, flush=True)
-    return setups
+    return results
+
+
+def select_best(signals):
+    """One alert per market+direction; prefer higher TF then fresher."""
+    if not signals:
+        return []
+    rank = {"H1": 3, "M5": 2, "M1": 1}
+    groups = {}
+    for s in signals:
+        k = f"{s['market']}|{s['type']}"
+        cur = groups.get(k)
+        if cur is None:
+            groups[k] = s
+            continue
+        r_new, r_old = rank.get(s["tf"], 0), rank.get(cur["tf"], 0)
+        if r_new > r_old or (r_new == r_old and s["age_bars"] < cur["age_bars"]):
+            groups[k] = s
+    out = list(groups.values())
+    if len(signals) != len(out):
+        print(f"  DEDUP  {len(signals)} → {len(out)}", flush=True)
+    return out
