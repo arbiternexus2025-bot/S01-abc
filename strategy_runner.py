@@ -1,93 +1,88 @@
 """
-EDGE LAB LIVE — L5R5 Structure Scanner
-======================================
-Markets : XAUUSD · USDJPY
-TF      : M15 only
-
-Pattern (confirmed L5R5 pivots):
-  SELL → H1 → L1 → Lower High (H2) → Lower Low (L2)
-  BUY  → L1 → H1 → Higher Low (L2) → Higher High (H2)
+CHAMPION BOT — target runner
+============================
+Iterates the 5 champion targets, calls the engine, returns all setups found.
 """
 from __future__ import annotations
+
 from data_feed import get_ohlc, clear_cache
 from structure_engine import scan_structure
 
-MARKETS = ["XAUUSD", "USDJPY"]
-TIMEFRAMES = ["M15"]
+# ────────────────────────────────────────────────────────────────────────
+# THE 5 CHAMPION TARGETS
+# ────────────────────────────────────────────────────────────────────────
+TARGETS = [
+    # Gold — three timeframes, L5R5
+    {"market": "XAUUSD", "tf": "M1", "piv": 5, "digits": 2, "min_leg": 3.0},
+    {"market": "XAUUSD", "tf": "M5", "piv": 5, "digits": 2, "min_leg": 3.0},
+    {"market": "XAUUSD", "tf": "H1", "piv": 5, "digits": 2, "min_leg": 3.0},
+    # FX — H1, L4R4
+    {"market": "USDJPY", "tf": "H1", "piv": 4, "digits": 3, "min_leg": 0.015},
+    {"market": "EURUSD", "tf": "H1", "piv": 4, "digits": 5, "min_leg": 0.0015},
+]
+
+BARS_TO_FETCH = 400
 
 
 def check_all():
-    results = []
-    stats = {"STRUCTURE": 0, "no_data": 0, "no_setup": 0, "error": 0, "scanned": 0}
+    """
+    Scan every target once. Returns list of setup dicts (0..5 typically).
+    """
     clear_cache()
+    setups = []
+    stats = {"scanned": 0, "setup": 0, "no_data": 0, "quiet": 0, "error": 0}
 
-    total = len(MARKETS) * len(TIMEFRAMES)
-    idx = 0
-    print("  ── L5R5 STRUCTURE  ·  XAUUSD + USDJPY  ·  M15 ──", flush=True)
+    total = len(TARGETS)
+    print(f"  ── CHAMPION SCAN  ·  {total} targets  ──", flush=True)
 
-    for market in MARKETS:
-        for tf in TIMEFRAMES:
-            idx += 1
-            stats["scanned"] += 1
-            tag = f"[{idx}/{total}] {market:7s} {tf}"
-            try:
-                ohlc = get_ohlc(market, tf, limit=400)
-                if ohlc is None:
-                    print(f"  {tag}  ·  NO DATA", flush=True)
-                    stats["no_data"] += 1
-                    continue
-                sigs = scan_structure(ohlc, market, tf)
-                if not sigs:
-                    print(f"  {tag}  ·  quiet  ({len(ohlc['close'])} bars)", flush=True)
-                    stats["no_setup"] += 1
-                    continue
-                for s in sigs:
-                    print(
-                        f"  {tag}  🏛  {s['type']:4s}  "
-                        f"H1={s['H1']} L1={s['L1']} H2={s['H2']} L2={s['L2']}  "
-                        f"age={s['age_bars']}",
-                        flush=True,
-                    )
-                    results.append(s)
-                    stats["STRUCTURE"] += 1
-            except Exception as e:
-                print(f"  {tag}  ·  ERROR  {e}", flush=True)
-                stats["error"] += 1
+    for idx, target in enumerate(TARGETS, start=1):
+        stats["scanned"] += 1
+        tag = (
+            f"[{idx}/{total}] "
+            f"{target['market']:7s} {target['tf']:3s}  "
+            f"L{target['piv']}R{target['piv']}"
+        )
+        try:
+            ohlc = get_ohlc(target["market"], target["tf"], limit=BARS_TO_FETCH)
+            if ohlc is None:
+                print(f"  {tag}  ·  NO DATA", flush=True)
+                stats["no_data"] += 1
+                continue
+
+            sigs = scan_structure(
+                ohlc,
+                market=target["market"],
+                tf=target["tf"],
+                piv=target["piv"],
+                min_leg=target["min_leg"],
+            )
+
+            if not sigs:
+                print(f"  {tag}  ·  quiet  ({len(ohlc['close'])} bars)", flush=True)
+                stats["quiet"] += 1
+                continue
+
+            for s in sigs:
+                print(
+                    f"  {tag}  ★ {s['type']:4s}  "
+                    f"entry={s['entry']:.{s['digits']}f}  "
+                    f"sl={s['sl']:.{s['digits']}f}  "
+                    f"tp={s['tp1']:.{s['digits']}f}  "
+                    f"leg={s['leg_size']:.{s['digits']}f}",
+                    flush=True,
+                )
+                setups.append(s)
+                stats["setup"] += 1
+
+        except Exception as e:
+            print(f"  {tag}  ·  ERROR  {e}", flush=True)
+            stats["error"] += 1
 
     print("-" * 64, flush=True)
     print(
-        f"  SUMMARY  scanned={stats['scanned']}  STRUCTURE={stats['STRUCTURE']}  "
-        f"quiet={stats['no_setup']}  no_data={stats['no_data']}  error={stats['error']}",
+        f"  SUMMARY  scanned={stats['scanned']}  setups={stats['setup']}  "
+        f"quiet={stats['quiet']}  no_data={stats['no_data']}  error={stats['error']}",
         flush=True,
     )
     print("-" * 64, flush=True)
-    return results
-
-
-def select_best(signals):
-    """
-    No duplicate structures:
-      1) Same fingerprint (levels) → once
-      2) Same market + direction → once (freshest wins)
-    """
-    if not signals:
-        return []
-
-    by_key = {}
-    for s in signals:
-        k = s["key"]
-        if k not in by_key or s["age_bars"] < by_key[k]["age_bars"]:
-            by_key[k] = s
-    unique = list(by_key.values())
-
-    by_md = {}
-    for s in unique:
-        mk = f"{s['market']}|{s['direction']}"
-        cur = by_md.get(mk)
-        if cur is None or s["age_bars"] < cur["age_bars"]:
-            by_md[mk] = s
-
-    out = list(by_md.values())
-    if len(signals) != len(out):
-        print(f"  DEDUP  {len(signals)} → {len(out)}", flush=True)
-    return out
+    return setups
