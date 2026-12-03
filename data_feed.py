@@ -1,4 +1,4 @@
-"""EDGE LAB data feed — biquote.io (M1 / M5 / H1)."""
+"""EDGE LAB — biquote.io OHLC feed (Mario Single)."""
 from __future__ import annotations
 import time
 import requests
@@ -6,19 +6,19 @@ import numpy as np
 from datetime import datetime
 
 SYMBOL_MAP = {
+    "EURUSD": "EURUSD", "GBPUSD": "GBPUSD", "USDJPY": "USDJPY",
+    "USDCHF": "USDCHF", "USDCAD": "USDCAD", "AUDUSD": "AUDUSD", "NZDUSD": "NZDUSD",
     "XAUUSD": "XAUUSD",
-    "USDJPY": "USDJPY",
-    "EURUSD": "EURUSD",
 }
 
 INTERVAL_MAP = {
-    "M1": "1m",
-    "M5": "5m",
+    "M30": "30m",
     "H1": "1h",
+    "H4": "4h",
 }
 
 _CACHE: dict = {}
-_CACHE_TTL = 35.0
+_CACHE_TTL = 40.0
 
 
 def _parse_time(s):
@@ -39,13 +39,8 @@ def get_ohlc(market: str, tf: str, limit: int = 400, use_cache: bool = True):
     symbol = SYMBOL_MAP.get(market, market)
     interval = INTERVAL_MAP.get(tf)
     if not interval:
-        print(f"[DATA] {market} {tf}: unsupported TF", flush=True)
+        print(f"[DATA] {market} {tf}: unsupported", flush=True)
         return None
-
-    if tf == "M1":
-        limit = max(limit, 800)
-    elif tf == "M5":
-        limit = max(limit, 500)
 
     try:
         r = requests.get(
@@ -55,12 +50,11 @@ def get_ohlc(market: str, tf: str, limit: int = 400, use_cache: bool = True):
         )
         data = r.json()
         if "bars" not in data:
-            print(f"[DATA] {market} {tf}: {str(data)[:140]}", flush=True)
+            print(f"[DATA] {market} {tf}: {str(data)[:120]}", flush=True)
             return None
         bars = [b for b in data["bars"] if not b.get("isOpen", False)]
         bars = list(reversed(bars))
-        need = {"M1": 200, "M5": 120, "H1": 80}.get(tf, 80)
-        if len(bars) < need:
+        if len(bars) < 100:
             print(f"[DATA] {market} {tf}: only {len(bars)} bars", flush=True)
             return None
         ohlc = {

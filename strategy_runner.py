@@ -1,47 +1,56 @@
-"""Scan the 5 champion 0.50 Fib L-Structure routes."""
+"""MARIO Single routes — majors + XAU · M30/H1/H4."""
 from __future__ import annotations
 from data_feed import get_ohlc, clear_cache
-from champion_engine import detect_setup, CHAMPIONS
+from mario_engine import scan_mario
+
+MARKETS = [
+    "EURUSD", "GBPUSD", "USDJPY", "USDCHF",
+    "USDCAD", "AUDUSD", "NZDUSD", "XAUUSD",
+]
+TIMEFRAMES = ["M30", "H1", "H4"]
 
 
 def check_all():
     results = []
-    stats = {"SETUP": 0, "no_data": 0, "quiet": 0, "error": 0, "scanned": 0}
+    stats = {"ENTRY": 0, "no_data": 0, "quiet": 0, "error": 0, "scanned": 0}
     clear_cache()
 
-    total = len(CHAMPIONS)
-    print("  ── 0.50 FIB L-STRUCTURE  ·  5 CHAMPIONS ──", flush=True)
+    total = len(MARKETS) * len(TIMEFRAMES)
+    idx = 0
+    print("  ── MARIO STRIKE  ·  SINGLE-TF ──", flush=True)
 
-    for i, ch in enumerate(CHAMPIONS, 1):
-        stats["scanned"] += 1
-        market, tf, piv = ch["market"], ch["tf"], ch["piv"]
-        tag = f"[{i}/{total}] {market:7s} {tf:3s} L{piv}R{piv}"
-        try:
-            ohlc = get_ohlc(market, tf)
-            if ohlc is None:
-                print(f"  {tag}  ·  NO DATA", flush=True)
-                stats["no_data"] += 1
-                continue
-            setup = detect_setup(ohlc, market, tf, piv)
-            if setup is None:
-                print(f"  {tag}  ·  quiet  ({len(ohlc['close'])} bars)", flush=True)
-                stats["quiet"] += 1
-                continue
-            print(
-                f"  {tag}  🎯 {setup['type']:4s}  "
-                f"E={setup['entry']} SL={setup['sl']} TP={setup['tp1']}  "
-                f"age={setup['age_bars']}",
-                flush=True,
-            )
-            results.append(setup)
-            stats["SETUP"] += 1
-        except Exception as e:
-            print(f"  {tag}  ·  ERROR  {e}", flush=True)
-            stats["error"] += 1
+    for market in MARKETS:
+        for tf in TIMEFRAMES:
+            idx += 1
+            stats["scanned"] += 1
+            tag = f"[{idx:02d}/{total}] {market:7s} {tf:3s}"
+            try:
+                ohlc = get_ohlc(market, tf)
+                if ohlc is None:
+                    print(f"  {tag}  ·  NO DATA", flush=True)
+                    stats["no_data"] += 1
+                    continue
+                sigs = scan_mario(ohlc, market, tf)
+                if not sigs:
+                    print(f"  {tag}  ·  quiet  ({len(ohlc['close'])} bars)", flush=True)
+                    stats["quiet"] += 1
+                    continue
+                for s in sigs:
+                    print(
+                        f"  {tag}  🎯 {s['direction']:5s}  "
+                        f"POI {s['poi_bot']}→{s['poi_top']}  "
+                        f"E={s['entry']} SL={s['stop']} TP={s['target']}",
+                        flush=True,
+                    )
+                    results.append(s)
+                    stats["ENTRY"] += 1
+            except Exception as e:
+                print(f"  {tag}  ·  ERROR  {e}", flush=True)
+                stats["error"] += 1
 
     print("-" * 64, flush=True)
     print(
-        f"  SUMMARY  scanned={stats['scanned']}  SETUP={stats['SETUP']}  "
+        f"  SUMMARY  scanned={stats['scanned']}  ENTRY={stats['ENTRY']}  "
         f"quiet={stats['quiet']}  no_data={stats['no_data']}  error={stats['error']}",
         flush=True,
     )
@@ -50,19 +59,16 @@ def check_all():
 
 
 def select_best(signals):
-    """One alert per market+direction; prefer higher TF then fresher."""
+    """One per market+direction; higher TF wins."""
     if not signals:
         return []
-    rank = {"H1": 3, "M5": 2, "M1": 1}
     groups = {}
     for s in signals:
-        k = f"{s['market']}|{s['type']}"
+        k = f"{s['market']}|{s['direction']}"
         cur = groups.get(k)
-        if cur is None:
-            groups[k] = s
-            continue
-        r_new, r_old = rank.get(s["tf"], 0), rank.get(cur["tf"], 0)
-        if r_new > r_old or (r_new == r_old and s["age_bars"] < cur["age_bars"]):
+        if cur is None or s["priority"] > cur["priority"] or (
+            s["priority"] == cur["priority"] and s["bars_ago"] < cur["bars_ago"]
+        ):
             groups[k] = s
     out = list(groups.values())
     if len(signals) != len(out):
