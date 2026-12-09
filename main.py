@@ -1,8 +1,7 @@
 """
 ================================================================================
-  EDGE LAB LIVE  ·  MARIO STRIKE (Single-TF)
-  Sweep → BOS → POI → Rejection
-  Alert: POI zone + Entry/SL/TP + Invalidation  (Fib-style clarity)
+  EDGE LAB LIVE  ·  S56 PURE 3-CANDLE CRT
+  Ranked champions · EQ mid-line TP · Fresh LTF confirmation only
 ================================================================================
 """
 from flask import Flask
@@ -10,7 +9,8 @@ import time
 import threading
 from datetime import datetime, timezone
 from telegram_bot import send_alert
-from strategy_runner import check_all, select_best, MARKETS, TIMEFRAMES
+from strategy_runner import check_all, select_best
+from s56_engine import CHAMPIONS
 
 app = Flask(__name__)
 
@@ -18,61 +18,63 @@ app = Flask(__name__)
 @app.route("/")
 @app.route("/health")
 def health():
-    return "EDGE LAB · MARIO Single OK", 200
+    return "EDGE LAB · S56 Pure 3-Candle CRT OK", 200
 
 
-SCAN_EVERY = 45
-ALERT_COOLDOWN = 3 * 3600
+SCAN_EVERY = 60  # faster poll — anti late delivery
+ALERT_COOLDOWN = 4 * 3600
 
 
 def _fmt(x):
+    if x is None:
+        return "—"
     return f"<code>{x}</code>"
 
 
-def format_mario(s):
+def format_s56(s):
     is_long = s["direction"] == "LONG"
     colour = "🟢" if is_long else "🔴"
     arrow = "▲ LONG" if is_long else "▼ SHORT"
     side = "BUY" if is_long else "SELL"
-    zone = s["zone_name"]
 
     return f"""
-🎯 <b>MARIO STRIKE</b>  ·  <b>ENTRY</b>
+🚨 <b>S56 CRT</b>  ·  Rank <b>#{s['rank']}</b>  ·  <b>{s['label']}</b>
 
 ━━━━━━━━━━━━━━━━━━━━
-<b>{s['market']}</b>   ·   <b>{s['tf']}</b>
+<b>{s['market']}</b>   ·   <b>{s['pair']}</b>
 {colour}  <b>{arrow}</b>
 ━━━━━━━━━━━━━━━━━━━━
 
-Liquidity swept → structure broken → rejection at the POI.
-
-📍 <b>POI ({zone})</b>
-• Type: <b>{s['poi_type']}</b>
-• Zone: {_fmt(s['poi_bot'])} → {_fmt(s['poi_top'])}
-• Sweep level: {_fmt(s['sweep_level'])}
+📐 <b>3-CANDLE REFERENCE</b>
+• High: {_fmt(s['ref_high'])}
+• Low: {_fmt(s['ref_low'])}
+• <b>EQ mid-line: {_fmt(s['eq'])}</b>
+• Sweep extreme: {_fmt(s['sweep_extreme'])}
 
 ✅ <b>TRADE PLAN</b>
-• Entry: {_fmt(s['entry'])}
-• Stop Loss: {_fmt(s['stop'])}
-• Take Profit: {_fmt(s['target'])}
-• R:R = 1 : {s['rr']:.1f}
+• Entry: {_fmt(s['entry'])}  (LTF momentum close)
+• Stop Loss: {_fmt(s['stop'])}  (beyond sweep)
+• Take Profit: {_fmt(s['target'])}  (EQ 50%)
+• R:R ≈ {s['rr'] if s['rr'] is not None else '—'}
+• Vol ratio: {s['vol_ratio']}
 
 ❌ <b>INVALIDATION</b>
-Cancel / structure failed if price closes <b>{s['inval_dir']}</b> {_fmt(s['invalidation'])}
-(break of the {zone} POI extreme).
+Cancel if price closes <b>{s['inval_dir']}</b> {_fmt(s['invalidation'])}.
 
-🔥 Prefer a {side} at the POI. Do not chase if price has already run.
+🔥 {side} is live on confirmation. Manage at EQ — do not wait for full range unless planned.
 """.strip()
 
 
 def run_loop():
     print("=" * 64, flush=True)
-    print("  ██  EDGE LAB LIVE  ·  MARIO STRIKE  ██", flush=True)
-    print("  Single-TF  ·  POI + Invalidation alerts", flush=True)
+    print("  ██  EDGE LAB LIVE  ·  S56 PURE 3-CANDLE CRT  ██", flush=True)
+    print("  Ranked champions · EQ TP · fresh confirmation only", flush=True)
     print("=" * 64, flush=True)
-    print(f"  Markets : {', '.join(MARKETS)}", flush=True)
-    print(f"  TFs     : {', '.join(TIMEFRAMES)}", flush=True)
-    print(f"  Combos  : {len(MARKETS) * len(TIMEFRAMES)}", flush=True)
+    for ch in CHAMPIONS:
+        print(
+            f"  #{ch['rank']:02d}  {ch['market']:7s}  {ch['htf']}→{ch['ltf']:3s}  {ch['label']}",
+            flush=True,
+        )
     print(f"  Poll    : every {SCAN_EVERY}s", flush=True)
     print("=" * 64, flush=True)
 
@@ -95,20 +97,21 @@ def run_loop():
                 last_scan = now
 
                 if not signals:
-                    print("  No new ENTRY this cycle.", flush=True)
+                    print("  No fresh CRT confirmation this cycle.", flush=True)
                 for s in signals:
                     key = s["key"]
                     if now - last_alert.get(key, 0) > ALERT_COOLDOWN:
-                        if send_alert(format_mario(s)):
+                        if send_alert(format_s56(s)):
                             last_alert[key] = now
                             print(
-                                f"  ★ TELEGRAM  {s['market']} {s['tf']} {s['direction']}",
+                                f"  ★ TELEGRAM  #{s['rank']} {s['market']} "
+                                f"{s['pair']} {s['direction']}",
                                 flush=True,
                             )
                     else:
                         remain = int(ALERT_COOLDOWN - (now - last_alert.get(key, 0)))
                         print(
-                            f"  · cooldown  {s['market']} {s['direction']}  {remain // 60}m",
+                            f"  · cooldown  #{s['rank']} {s['market']}  {remain // 60}m",
                             flush=True,
                         )
                 print(f"  Next poll in ~{SCAN_EVERY}s", flush=True)
