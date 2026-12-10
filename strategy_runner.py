@@ -1,65 +1,69 @@
-"""S56 ranked champion scanner."""
+"""Intrabar CRT scanner — majors + minors + XAU · D1 only."""
 from __future__ import annotations
 from data_feed import get_ohlc, clear_cache
-from s56_engine import scan_champion, CHAMPIONS
+from intrabar_crt import evaluate
+
+MARKETS = [
+    # Majors
+    "EURUSD", "GBPUSD", "USDJPY", "USDCHF", "USDCAD", "AUDUSD", "NZDUSD",
+    # Minors / crosses
+    "EURGBP", "EURJPY", "GBPJPY", "AUDJPY", "EURAUD", "EURCHF",
+    "GBPCHF", "AUDNZD", "CADJPY", "CHFJPY", "EURNZD", "GBPAUD",
+    "GBPCAD", "NZDJPY",
+    # Metal
+    "XAUUSD",
+]
+
+TIMEFRAMES = ["D1"]
 
 
 def check_all():
     results = []
-    stats = {"SETUP": 0, "no_data": 0, "quiet": 0, "error": 0, "scanned": 0}
+    stats = {"ALERT": 0, "no_data": 0, "quiet": 0, "error": 0, "scanned": 0, "no_forming": 0}
     clear_cache()
 
-    total = len(CHAMPIONS)
-    print("  ── S56 PURE 3-CANDLE CRT  ·  RANKED CHAMPIONS ──", flush=True)
+    total = len(MARKETS) * len(TIMEFRAMES)
+    idx = 0
+    print("  ── INTRABAR CRT  ·  SWEEP & RETURN  ·  NO CLOSE WAIT ──", flush=True)
 
-    # Prefetch OHLC by (market, tf)
-    cache = {}
-
-    def fetch(market, tf):
-        k = (market, tf)
-        if k not in cache:
-            cache[k] = get_ohlc(market, tf)
-        return cache[k]
-
-    for i, ch in enumerate(CHAMPIONS, 1):
-        stats["scanned"] += 1
-        tag = (
-            f"[{i:02d}/{total}] R{ch['rank']:02d} "
-            f"{ch['market']:7s} {ch['htf']}→{ch['ltf']} {ch['label']}"
-        )
-        try:
-            o_htf = fetch(ch["market"], ch["htf"])
-            o_ltf = fetch(ch["market"], ch["ltf"])
-            if o_htf is None or o_ltf is None:
-                print(f"  {tag}  ·  NO DATA", flush=True)
-                stats["no_data"] += 1
-                continue
-            sigs = scan_champion(o_htf, o_ltf, ch)
-            if not sigs:
-                print(
-                    f"  {tag}  ·  quiet  "
-                    f"(HTF={len(o_htf['close'])} LTF={len(o_ltf['close'])})",
-                    flush=True,
-                )
-                stats["quiet"] += 1
-                continue
-            for s in sigs:
-                print(
-                    f"  {tag}  🎯 #{s['rank']} {s['direction']:5s}  "
-                    f"EQ={s['eq']} E={s['entry']} SL={s['stop']} TP={s['target']}  "
-                    f"age={s['age_bars']}",
-                    flush=True,
-                )
-                results.append(s)
-                stats["SETUP"] += 1
-        except Exception as e:
-            print(f"  {tag}  ·  ERROR  {e}", flush=True)
-            stats["error"] += 1
+    for market in MARKETS:
+        for tf in TIMEFRAMES:
+            idx += 1
+            stats["scanned"] += 1
+            tag = f"[{idx:02d}/{total}] {market:7s} {tf}"
+            try:
+                ohlc = get_ohlc(market, tf)
+                if ohlc is None:
+                    print(f"  {tag}  ·  NO DATA", flush=True)
+                    stats["no_data"] += 1
+                    continue
+                if not ohlc.get("forming"):
+                    print(f"  {tag}  ·  no forming bar", flush=True)
+                    stats["no_forming"] += 1
+                    continue
+                alerts = evaluate(market, tf, ohlc)
+                if not alerts:
+                    print(f"  {tag}  ·  watching", flush=True)
+                    stats["quiet"] += 1
+                    continue
+                for a in alerts:
+                    print(
+                        f"  {tag}  ⚡ {a['direction']:4s}  "
+                        f"Ref {a['ref_low']}–{a['ref_high']}  EQ={a['eq']}  "
+                        f"live={a['live_price']}",
+                        flush=True,
+                    )
+                    results.append(a)
+                    stats["ALERT"] += 1
+            except Exception as e:
+                print(f"  {tag}  ·  ERROR  {e}", flush=True)
+                stats["error"] += 1
 
     print("-" * 64, flush=True)
     print(
-        f"  SUMMARY  scanned={stats['scanned']}  SETUP={stats['SETUP']}  "
-        f"quiet={stats['quiet']}  no_data={stats['no_data']}  error={stats['error']}",
+        f"  SUMMARY  scanned={stats['scanned']}  ALERT={stats['ALERT']}  "
+        f"watching={stats['quiet']}  no_forming={stats['no_forming']}  "
+        f"no_data={stats['no_data']}  error={stats['error']}",
         flush=True,
     )
     print("-" * 64, flush=True)
@@ -67,29 +71,15 @@ def check_all():
 
 
 def select_best(signals):
-    """
-    Dedup:
-      1) same key → once
-      2) same market+direction → keep best rank (lowest rank number)
-    """
+    """Hard dedupe by unique key (already one fire per bar per side in state)."""
     if not signals:
         return []
-    by_key = {}
+    seen = {}
     for s in signals:
         k = s["key"]
-        if k not in by_key or s["age_bars"] < by_key[k]["age_bars"]:
-            by_key[k] = s
-    unique = list(by_key.values())
-
-    by_md = {}
-    for s in unique:
-        mk = f"{s['market']}|{s['direction']}"
-        cur = by_md.get(mk)
-        if cur is None or s["rank"] < cur["rank"]:
-            by_md[mk] = s
-        elif s["rank"] == cur["rank"] and s["age_bars"] < cur["age_bars"]:
-            by_md[mk] = s
-    out = list(by_md.values())
+        if k not in seen:
+            seen[k] = s
+    out = list(seen.values())
     if len(signals) != len(out):
         print(f"  DEDUP  {len(signals)} → {len(out)}", flush=True)
     return out
