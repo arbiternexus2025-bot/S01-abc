@@ -1,9 +1,9 @@
 """
 ================================================================================
-  EDGE LAB LIVE  ·  INTRABAR CRT (Sweep & Return)
-  Reference = previous completed candle
-  Trigger = mid-candle sweep of extreme + return inside (NO close wait)
-  Majors + minors + XAUUSD · D1 only
+  EDGE LAB LIVE  ·  D1 INTRABAR CRT + H1 UNMITIGATED FVG
+  Phase 1: D1 sweep & return (no close wait)
+  Phase 2: H1 FVG after sweep, untested
+  Phase 3: Alert only when both are true
 ================================================================================
 """
 from flask import Flask
@@ -11,7 +11,7 @@ import time
 import threading
 from datetime import datetime, timezone
 from telegram_bot import send_alert
-from strategy_runner import check_all, select_best, MARKETS, TIMEFRAMES
+from strategy_runner import check_all, select_best, MARKETS
 
 app = Flask(__name__)
 
@@ -19,11 +19,10 @@ app = Flask(__name__)
 @app.route("/")
 @app.route("/health")
 def health():
-    return "EDGE LAB · Intrabar CRT OK", 200
+    return "EDGE LAB · D1 CRT + H1 FVG OK", 200
 
 
-SCAN_EVERY = 20  # aggressive — need near-tick awareness of forming bar
-# Same key must never re-fire (state also blocks per bar)
+SCAN_EVERY = 25
 ALERT_COOLDOWN = 12 * 3600
 
 
@@ -35,64 +34,58 @@ def format_alert(s):
     is_buy = s["direction"] == "BUY"
     colour = "🟢" if is_buy else "🔴"
     arrow = "▲ BUY" if is_buy else "▼ SELL"
-    side = "BUY" if is_buy else "SELL"
+    fvg_name = "Bullish H1 FVG" if is_buy else "Bearish H1 FVG"
 
     if is_buy:
-        story = (
-            f"Live price swept <b>below</b> Ref Low {_fmt(s['ref_low'])}, "
-            f"then traded back <b>above</b> it on the same candle."
-        )
-        action = (
-            f"Bias {side}. EQ mid-line {_fmt(s['eq'])} is the first target zone. "
-            f"Full range target {_fmt(s['target_full'])}. "
-            f"Invalidate if price closes {s['inval_dir']} {_fmt(s['invalidation'])}."
+        p1 = (
+            f"D1 swept <b>below</b> Ref Low {_fmt(s['ref_low'])} "
+            f"and traded back <b>above</b> it (intrabar)."
         )
     else:
-        story = (
-            f"Live price swept <b>above</b> Ref High {_fmt(s['ref_high'])}, "
-            f"then traded back <b>below</b> it on the same candle."
-        )
-        action = (
-            f"Bias {side}. EQ mid-line {_fmt(s['eq'])} is the first target zone. "
-            f"Full range target {_fmt(s['target_full'])}. "
-            f"Invalidate if price closes {s['inval_dir']} {_fmt(s['invalidation'])}."
+        p1 = (
+            f"D1 swept <b>above</b> Ref High {_fmt(s['ref_high'])} "
+            f"and traded back <b>below</b> it (intrabar)."
         )
 
     return f"""
-⚡ <b>INTRABAR CRT</b>  ·  <b>{s['direction']} SETUP</b>
+⚡ <b>D1 CRT + H1 FVG</b>  ·  <b>{s['direction']}</b>
 
 ━━━━━━━━━━━━━━━━━━━━
-<b>{s['market']}</b>   ·   <b>{s['tf']}</b>
+<b>{s['market']}</b>   ·   <b>D1→H1</b>
 {colour}  <b>{arrow}</b>
 ━━━━━━━━━━━━━━━━━━━━
 
-{story}
+<b>Phase 1 — D1 CRT</b>
+{p1}
 
-📐 <b>REFERENCE (previous candle)</b>
+📐 Reference (yesterday)
 • High: {_fmt(s['ref_high'])}
 • Low: {_fmt(s['ref_low'])}
 • <b>EQ mid-line: {_fmt(s['eq'])}</b>
 
-📡 <b>LIVE</b>
-• Price: {_fmt(s['live_price'])}
-• Forming High: {_fmt(s['live_high'])}
-• Forming Low: {_fmt(s['live_low'])}
+📡 Live D1: {_fmt(s['live_price'])}  (H {_fmt(s['live_high'])} / L {_fmt(s['live_low'])})
 
-🔥 <b>ACTION</b>
-{action}
+<b>Phase 2 — {fvg_name}</b>
+• Zone: {_fmt(s['fvg_bot'])} → {_fmt(s['fvg_top'])}
+• Status: <b>unmitigated</b> (after D1 sweep)
 
-⚠️ Triggered <b>intrabar</b> — candle still open. Manage risk yourself.
+🔥 <b>Phase 3 — TRIGGER</b>
+Both conditions true. Bias {s['direction']}.
+• First target (EQ): {_fmt(s['target_eq'])}
+• Full range: {_fmt(s['target_full'])}
+• Invalidate if close {s['inval_dir']} {_fmt(s['invalidation'])}
+
+⚠️ D1 candle still open — manage risk yourself.
 """.strip()
 
 
 def run_loop():
     print("=" * 64, flush=True)
-    print("  ██  EDGE LAB LIVE  ·  INTRABAR CRT  ██", flush=True)
-    print("  Sweep extreme → return inside · NO close wait", flush=True)
+    print("  ██  EDGE LAB LIVE  ·  D1 CRT + H1 FVG  ██", flush=True)
+    print("  Intrabar sweep/return + unmitigated H1 FVG", flush=True)
     print("=" * 64, flush=True)
-    print(f"  Markets : {len(MARKETS)} (majors + minors + XAU)", flush=True)
-    print(f"  TFs     : {', '.join(TIMEFRAMES)}", flush=True)
-    print(f"  Combos  : {len(MARKETS) * len(TIMEFRAMES)}", flush=True)
+    print(f"  Markets : {len(MARKETS)} majors + minors + XAU", flush=True)
+    print(f"  Route   : D1 → H1", flush=True)
     print(f"  Poll    : every {SCAN_EVERY}s", flush=True)
     print("=" * 64, flush=True)
 
@@ -115,18 +108,18 @@ def run_loop():
                 last_scan = now
 
                 if not signals:
-                    print("  No intrabar CRT trigger this cycle.", flush=True)
+                    print("  No D1+H1FVG trigger this cycle.", flush=True)
                 for s in signals:
                     key = s["key"]
                     if now - last_alert.get(key, 0) > ALERT_COOLDOWN:
                         if send_alert(format_alert(s)):
                             last_alert[key] = now
                             print(
-                                f"  ★ TELEGRAM  {s['market']} {s['tf']} {s['direction']}",
+                                f"  ★ TELEGRAM  {s['market']} {s['direction']}",
                                 flush=True,
                             )
                     else:
-                        print(f"  · already sent  {s['market']} {s['tf']} {s['direction']}", flush=True)
+                        print(f"  · already sent  {s['market']} {s['direction']}", flush=True)
                 print(f"  Next poll in ~{SCAN_EVERY}s", flush=True)
             time.sleep(5)
         except Exception as e:

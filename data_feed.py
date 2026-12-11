@@ -1,4 +1,4 @@
-"""EDGE LAB — biquote OHLC including the *forming* (open) candle for intrabar CRT."""
+"""EDGE LAB — biquote OHLC (D1 forming + H1 closed/forming for FVG)."""
 from __future__ import annotations
 import time
 import requests
@@ -6,29 +6,20 @@ import numpy as np
 from datetime import datetime
 
 SYMBOL_MAP = {
-    # Majors
     "EURUSD": "EURUSD", "GBPUSD": "GBPUSD", "USDJPY": "USDJPY",
     "USDCHF": "USDCHF", "USDCAD": "USDCAD", "AUDUSD": "AUDUSD", "NZDUSD": "NZDUSD",
-    # Minors / crosses
     "EURGBP": "EURGBP", "EURJPY": "EURJPY", "GBPJPY": "GBPJPY",
     "AUDJPY": "AUDJPY", "EURAUD": "EURAUD", "EURCHF": "EURCHF",
     "GBPCHF": "GBPCHF", "AUDNZD": "AUDNZD", "CADJPY": "CADJPY",
     "CHFJPY": "CHFJPY", "EURNZD": "EURNZD", "GBPAUD": "GBPAUD",
     "GBPCAD": "GBPCAD", "NZDJPY": "NZDJPY",
-    # Metal
     "XAUUSD": "XAUUSD",
 }
 
-INTERVAL_MAP = {
-    "M15": "15m",
-    "M30": "30m",
-    "H1": "1h",
-    "H4": "4h",
-    "D1": "1d",
-}
+INTERVAL_MAP = {"H1": "1h", "D1": "1d"}
 
 _CACHE: dict = {}
-_CACHE_TTL = 12.0  # short — need fresh forming bar
+_CACHE_TTL = 15.0
 
 
 def _parse_time(s):
@@ -38,12 +29,8 @@ def _parse_time(s):
         return 0.0
 
 
-def get_ohlc(market: str, tf: str, limit: int = 30, use_cache: bool = True):
-    """
-    Returns closed bars + optional forming bar.
-    Keys: open/high/low/close/time arrays for CLOSED bars only,
-          and forming dict or None: {open, high, low, close, time, is_open}
-    """
+def get_ohlc(market: str, tf: str, limit: int = 80, use_cache: bool = True):
+    """Closed bars + optional forming bar."""
     key = (market, tf)
     now = time.time()
     if use_cache and key in _CACHE:
@@ -56,10 +43,12 @@ def get_ohlc(market: str, tf: str, limit: int = 30, use_cache: bool = True):
     if not interval:
         return None
 
+    lim = 40 if tf == "D1" else max(limit, 120)
+
     try:
         r = requests.get(
             f"https://biquote.io/api/{symbol}/ohlc",
-            params={"interval": interval, "limit": max(limit, 40)},
+            params={"interval": interval, "limit": lim},
             timeout=12,
         )
         data = r.json()
@@ -67,38 +56,30 @@ def get_ohlc(market: str, tf: str, limit: int = 30, use_cache: bool = True):
             print(f"[DATA] {market} {tf}: {str(data)[:120]}", flush=True)
             return None
 
-        # API often returns newest first
         bars = list(reversed(data["bars"]))
         closed = [b for b in bars if not b.get("isOpen", False)]
-        forming_raw = None
-        for b in bars:
-            if b.get("isOpen", False):
-                forming_raw = b
-                break
-        # If API never marks isOpen, treat last bar as forming when very recent
+        forming_raw = next((b for b in bars if b.get("isOpen", False)), None)
+
         if forming_raw is None and bars:
             last = bars[-1]
             t = _parse_time(last.get("openTime", last.get("time", "")))
-            # heuristic: if last open is within 1.2x bar duration of now, treat as forming
-            secs = {"M15": 900, "M30": 1800, "H1": 3600, "H4": 14400, "D1": 86400}.get(tf, 3600)
+            secs = 86400 if tf == "D1" else 3600
             if t > 0 and (now - t) < secs * 1.15:
                 forming_raw = last
-                closed = closed[:-1] if closed and closed[-1] is last else [
-                    b for b in closed if b is not last
-                ]
+                closed = [b for b in closed if b is not last]
 
-        if len(closed) < 3:
-            print(f"[DATA] {market} {tf}: only {len(closed)} closed bars", flush=True)
+        if len(closed) < 5:
+            print(f"[DATA] {market} {tf}: only {len(closed)} closed", flush=True)
             return None
 
-        def arr(key_name, bars_list):
-            return np.array([float(b[key_name]) for b in bars_list])
+        def col(name, src):
+            return np.array([float(b[name]) for b in src])
 
         payload = {
-            "open": arr("open", closed),
-            "high": arr("high", closed),
-            "low": arr("low", closed),
-            "close": arr("close", closed),
+            "open": col("open", closed),
+            "high": col("high", closed),
+            "low": col("low", closed),
+            "close": col("close", closed),
             "time": np.array([_parse_time(b.get("openTime", b.get("time", ""))) for b in closed]),
             "forming": None,
         }
