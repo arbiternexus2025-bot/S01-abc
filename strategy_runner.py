@@ -1,62 +1,60 @@
-"""D1 intrabar CRT + H1 FVG — majors, minors, XAU."""
+"""VERTEX VICTOR — ranked S59 pre-retest scanner."""
 from __future__ import annotations
 from data_feed import get_ohlc, clear_cache
-from intrabar_crt import evaluate
-
-MARKETS = [
-    "EURUSD", "GBPUSD", "USDJPY", "USDCHF", "USDCAD", "AUDUSD", "NZDUSD",
-    "EURGBP", "EURJPY", "GBPJPY", "AUDJPY", "EURAUD", "EURCHF",
-    "GBPCHF", "AUDNZD", "CADJPY", "CHFJPY", "EURNZD", "GBPAUD",
-    "GBPCAD", "NZDJPY",
-    "XAUUSD",
-]
+from s59_engine import scan_route, ROUTES
 
 
 def check_all():
     results = []
-    stats = {"ALERT": 0, "no_data": 0, "quiet": 0, "error": 0, "scanned": 0, "no_forming": 0}
+    stats = {"SETUP": 0, "no_data": 0, "quiet": 0, "error": 0, "scanned": 0}
     clear_cache()
+    cache = {}
 
-    total = len(MARKETS)
-    print("  ── D1 INTRABAR CRT + H1 FVG ──", flush=True)
+    def fetch(m, tf):
+        k = (m, tf)
+        if k not in cache:
+            cache[k] = get_ohlc(m, tf)
+        return cache[k]
 
-    for i, market in enumerate(MARKETS, 1):
+    total = len(ROUTES)
+    print("  ── VERTEX VICTOR  ·  S59 PRE-RETEST ──", flush=True)
+
+    for i, r in enumerate(ROUTES, 1):
         stats["scanned"] += 1
-        tag = f"[{i:02d}/{total}] {market:7s}"
+        tag = f"[{i}/{total}] #{r['rank']} {r['market']:7s} {r['label']}"
         try:
-            d1 = get_ohlc(market, "D1")
-            h1 = get_ohlc(market, "H1")
-            if d1 is None or h1 is None:
+            htf = fetch(r["market"], r["htf"])
+            ltf = fetch(r["market"], r["ltf"])
+            if htf is None or ltf is None:
                 print(f"  {tag}  ·  NO DATA", flush=True)
                 stats["no_data"] += 1
                 continue
-            if not d1.get("forming"):
-                print(f"  {tag}  ·  no D1 forming bar", flush=True)
-                stats["no_forming"] += 1
-                continue
-            alerts = evaluate(market, d1, h1)
-            if not alerts:
-                print(f"  {tag}  ·  watching", flush=True)
-                stats["quiet"] += 1
-                continue
-            for a in alerts:
+            sigs = scan_route(htf, ltf, r)
+            if not sigs:
                 print(
-                    f"  {tag}  ⚡ {a['direction']:4s}  "
-                    f"EQ={a['eq']}  FVG {a['fvg_bot']}→{a['fvg_top']}  "
-                    f"live={a['live_price']}",
+                    f"  {tag}  ·  quiet  "
+                    f"(HTF={len(htf['close'])} LTF={len(ltf['close'])})",
                     flush=True,
                 )
-                results.append(a)
-                stats["ALERT"] += 1
+                stats["quiet"] += 1
+                continue
+            for s in sigs:
+                print(
+                    f"  {tag}  🎯 {s['direction']:4s}  "
+                    f"LIMIT={s['limit']} SL={s['stop']} EQ={s['eq']}  "
+                    f"FVG {s['fvg_bot']}→{s['fvg_top']}  age={s['age_bars']}",
+                    flush=True,
+                )
+                results.append(s)
+                stats["SETUP"] += 1
         except Exception as e:
             print(f"  {tag}  ·  ERROR  {e}", flush=True)
             stats["error"] += 1
 
     print("-" * 64, flush=True)
     print(
-        f"  SUMMARY  scanned={stats['scanned']}  ALERT={stats['ALERT']}  "
-        f"watching={stats['quiet']}  no_forming={stats['no_forming']}  "
-        f"no_data={stats['no_data']}  error={stats['error']}",
+        f"  SUMMARY  scanned={stats['scanned']}  SETUP={stats['SETUP']}  "
+        f"quiet={stats['quiet']}  no_data={stats['no_data']}  error={stats['error']}",
         flush=True,
     )
     print("-" * 64, flush=True)
@@ -64,13 +62,21 @@ def check_all():
 
 
 def select_best(signals):
+    """One per market+direction; best rank wins."""
     if not signals:
         return []
-    seen = {}
+    by_key = {}
     for s in signals:
-        if s["key"] not in seen:
-            seen[s["key"]] = s
-    out = list(seen.values())
+        if s["key"] not in by_key or s["age_bars"] < by_key[s["key"]]["age_bars"]:
+            by_key[s["key"]] = s
+    unique = list(by_key.values())
+    by_md = {}
+    for s in unique:
+        mk = f"{s['market']}|{s['direction']}"
+        cur = by_md.get(mk)
+        if cur is None or s["rank"] < cur["rank"]:
+            by_md[mk] = s
+    out = list(by_md.values())
     if len(signals) != len(out):
         print(f"  DEDUP  {len(signals)} → {len(out)}", flush=True)
     return out
