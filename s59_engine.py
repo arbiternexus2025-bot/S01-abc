@@ -20,11 +20,26 @@ from S59_detection import detect_s59_setups, compute_atr
 
 # Ranked live routes (research champions)
 ROUTES = [
-    {"rank": 1, "market": "EURUSD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
-    {"rank": 2, "market": "EURUSD", "htf": "D1", "ltf": "H1",  "label": "D1→H1"},
-    {"rank": 3, "market": "XAUUSD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
-    {"rank": 4, "market": "USDJPY", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
-    {"rank": 5, "market": "GBPUSD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
+    # EURUSD dual
+    {"rank": 1,  "market": "EURUSD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
+    {"rank": 2,  "market": "EURUSD", "htf": "D1", "ltf": "H1",  "label": "D1→H1"},
+    # H4→M15 majors + minors
+    {"rank": 3,  "market": "GBPUSD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
+    {"rank": 4,  "market": "USDJPY", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
+    {"rank": 5,  "market": "AUDUSD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
+    {"rank": 6,  "market": "USDCAD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
+    {"rank": 7,  "market": "USDCHF", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
+    {"rank": 8,  "market": "GBPJPY", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
+    {"rank": 9,  "market": "EURJPY", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
+    {"rank": 10, "market": "EURGBP", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
+    {"rank": 11, "market": "AUDJPY", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
+    {"rank": 12, "market": "GBPAUD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
+    {"rank": 13, "market": "GBPCAD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
+    {"rank": 14, "market": "EURAUD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
+    {"rank": 15, "market": "AUDNZD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
+    {"rank": 16, "market": "EURCAD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
+    {"rank": 17, "market": "XAUUSD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
+    # optional metal kept if previously strong — user list did not include XAU; omit to match list
 ]
 
 # FVG age (LTF bars) — only pre-retest window

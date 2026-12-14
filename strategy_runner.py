@@ -62,7 +62,12 @@ def check_all():
 
 
 def select_best(signals):
-    """One per market+direction; best rank wins."""
+    """
+    Dedup:
+      - identical key once
+      - same market + HTF + direction → best rank / freshest
+    EURUSD H4→M15 and D1→H1 can both alert (different HTF).
+    """
     if not signals:
         return []
     by_key = {}
@@ -72,9 +77,11 @@ def select_best(signals):
     unique = list(by_key.values())
     by_md = {}
     for s in unique:
-        mk = f"{s['market']}|{s['direction']}"
+        mk = f"{s['market']}|{s['htf']}|{s['direction']}"
         cur = by_md.get(mk)
-        if cur is None or s["rank"] < cur["rank"]:
+        if cur is None or s["rank"] < cur["rank"] or (
+            s["rank"] == cur["rank"] and s["age_bars"] < cur["age_bars"]
+        ):
             by_md[mk] = s
     out = list(by_md.values())
     if len(signals) != len(out):

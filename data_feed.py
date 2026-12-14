@@ -6,7 +6,10 @@ import numpy as np
 from datetime import datetime
 
 SYMBOL_MAP = {
-    "EURUSD": "EURUSD", "GBPUSD": "GBPUSD", "USDJPY": "USDJPY", "XAUUSD": "XAUUSD",
+    "EURUSD": "EURUSD", "GBPUSD": "GBPUSD", "USDJPY": "USDJPY", "AUDUSD": "AUDUSD",
+    "USDCAD": "USDCAD", "USDCHF": "USDCHF", "GBPJPY": "GBPJPY", "EURJPY": "EURJPY",
+    "EURGBP": "EURGBP", "AUDJPY": "AUDJPY", "GBPAUD": "GBPAUD", "GBPCAD": "GBPCAD",
+    "EURAUD": "EURAUD", "AUDNZD": "AUDNZD", "EURCAD": "EURCAD", "XAUUSD": "XAUUSD",
 }
 
 INTERVAL_MAP = {
