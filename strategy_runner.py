@@ -17,7 +17,7 @@ def check_all():
         return cache[k]
 
     total = len(ROUTES)
-    print("  ── VERTEX VICTOR  ·  S59 PRE-RETEST (ROLL set) ──", flush=True)
+    print("  ── VERTEX VICTOR  ·  S59 PRE-RETEST · mode=roll · mid · BE@EQ→FULL ──", flush=True)
 
     for i, r in enumerate(ROUTES, 1):
         stats["scanned"] += 1

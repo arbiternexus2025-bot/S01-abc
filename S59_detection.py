@@ -2,27 +2,38 @@
 """
 S59 — Intrabar CRT + LTF Unmitigated FVG Detection Module
 =========================================================
-Phase 1 — HTF Intrabar CRT:
-  Previous completed HTF candle = Reference High / Low / EQ.
-  Forming HTF candle (detected via LTF bars):
-    - Sweep of Ref High then return below it → SELL setup
-    - Sweep of Ref Low  then return above it → BUY setup
-  No HTF close required (true intrabar logic).
+Version: 2.0 (ROLL / Follow-on Reference)
+
+Phase 1 — HTF Reference (ROLL logic default):
+  - Start with a completed HTF candle as initial reference (High / Low / EQ).
+  - If subsequent HTF candles do NOT sweep either side of the active reference,
+    the reference ROLLS forward to the latest unswpt candle (follow-on).
+  - When a later candle finally sweeps one side of the *active* reference
+    and returns inside → setup is armed.
+
+  Modes available:
+    "roll"   = update reference to every new unswpt candle (default, recommended)
+    "keep"   = keep original reference until it is finally swept
+    "strict" = only the immediate next candle after reference can create setup
 
 Phase 2 — LTF Unmitigated FVG:
   After the return, locate the first directional FVG on the confirmation TF that:
     - Forms after the sweep/return time
     - Remains unmitigated
-    - Sits on the correct side of EQ (premium for sells, discount for buys)
+    - Sits on the correct side of the active EQ (premium for sells, discount for buys)
 
 Phase 3 — Entry / Management:
-  Entry modes: "mid" (FVG midpoint touch — primary), "retest", "broken"
-  SL: beyond the sweep extreme + buffer (ATR fraction)
-  Targets: "EQ", "FULL", fixed RR, or dynamic (move to BE at EQ then trail to FULL)
+  Entry modes: "mid" (FVG midpoint touch — primary)
+  SL: beyond the swept extreme + buffer (ATR fraction)
+  Targets:
+    "EQ"                  — fixed target at active EQ
+    "FULL"                — opposite extreme of active reference
+    "RR2.0" / "RR2.5"     — fixed risk-reward
+    "BE_AT_EQ_THEN_FULL"  — at EQ take partial logic / move SL to BE, runner to FULL
 
 Author: Edge Lab Research
-Validated: 2026-12-11 / 2026-12-12
-Champions: EURUSD/USDJPY/XAUUSD H4→M15 EQ (S-/S), D1→H1 EQ (A+)
+Validated: 2026-12-11 → 2026-12-16
+Champions: EURUSD / AUDCAD / EURGBP / GBPCAD / XAUUSD / USDJPY H4→M15 (ROLL)
 """
 
 from __future__ import annotations
@@ -42,15 +53,16 @@ class S59Setup:
     market: str
     htf: str
     ctf: str
-    ref_time: pd.Timestamp          # previous completed HTF bar time
-    form_start: pd.Timestamp        # forming HTF bar open
-    direction: int                  # +1 long, -1 short
+    ref_time: pd.Timestamp              # original / active reference bar time
+    form_start: pd.Timestamp            # HTF bar where the sweep occurred
+    direction: int                      # +1 long, -1 short
     ref_high: float
     ref_low: float
     eq: float
     sweep_extreme: float
     sweep_time: pd.Timestamp
     return_time: pd.Timestamp
+    look_forward: int = 1               # how many HTF bars after initial ref
     # FVG
     fvg_time: Optional[pd.Timestamp] = None
     fvg_bot: Optional[float] = None
@@ -63,15 +75,17 @@ class S59Setup:
     target: Optional[float] = None
     label: str = ""
 
+
 @dataclass
 class TradeResult:
     setup: S59Setup
     exit_time: Optional[pd.Timestamp] = None
     exit_price: Optional[float] = None
     r_multiple: Optional[float] = None
-    reason: str = ""               # "TP", "SL", "BE", "TO", "EQ_THEN_FULL" etc.
-    mfe_r: Optional[float] = None  # max favorable excursion in R
-    mae_r: Optional[float] = None  # max adverse excursion in R
+    reason: str = ""                    # "TP", "SL", "BE", "TO"
+    mfe_r: Optional[float] = None
+    mae_r: Optional[float] = None
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -93,7 +107,6 @@ def find_fvgs(
     """
     direction +1 → bullish FVG (low[i] > high[i-2])
     direction -1 → bearish FVG (high[i] < low[i-2])
-    i is the third (newest) candle of the pattern.
     """
     out = []
     for i in range(2, len(high)):
@@ -128,31 +141,32 @@ def is_mitigated(fvg: dict, high: np.ndarray, low: np.ndarray, up_to: Optional[i
 
 
 # ---------------------------------------------------------------------------
-# Core Detection
+# Core Detection (ROLL / KEEP / STRICT)
 # ---------------------------------------------------------------------------
 
 def detect_s59_setups(
     htf: pd.DataFrame,
     ctf: pd.DataFrame,
     market: str = "",
-    htf_name: str = "D1",
-    ctf_name: str = "H1",
+    htf_name: str = "H4",
+    ctf_name: str = "M15",
+    mode: str = "roll",                 # "roll" | "keep" | "strict"
+    max_look: int = 6,
     min_gap_atr: float = 0.0,
     max_fvg_age_bars: int = 48,
     require_eq_side: bool = True,
 ) -> List[S59Setup]:
     """
-    Detect Intrabar CRT + unmitigated FVG setups.
+    Detect Intrabar CRT + unmitigated FVG setups with selectable reference logic.
 
     Parameters
     ----------
-    htf, ctf : DataFrames with DatetimeIndex and Open/High/Low/Close
-    min_gap_atr : minimum FVG size as fraction of CTF ATR (0 = disabled)
-    require_eq_side : if True, FVG must be premium (sell) / discount (buy)
-
-    Returns
-    -------
-    List of S59Setup (entry fields still None — filled by backtest runner)
+    mode : str
+        "roll"   — follow-on: update active reference to every new unswpt candle
+        "keep"   — classic: keep original reference until it is swept
+        "strict" — original: only the immediate next HTF candle allowed
+    max_look : int
+        Maximum number of HTF bars to look forward for a sweep
     """
     if len(htf) < 30 or len(ctf) < 200:
         return []
@@ -162,145 +176,199 @@ def detect_s59_setups(
     htf_atr = compute_atr(htf)
     ctf_atr = compute_atr(ctf)
 
+    hh = htf["High"].values
+    hl = htf["Low"].values
+    ht = htf.index
+
     ch = ctf["High"].values
     cl = ctf["Low"].values
     ct = ctf.index
 
-    # Pre-compute all FVGs
+    # Pre-compute all FVGs on confirmation timeframe
     bull_fvgs = find_fvgs(ch, cl, ct.values, +1, min_gap=0.0)
     bear_fvgs = find_fvgs(ch, cl, ct.values, -1, min_gap=0.0)
 
     setups: List[S59Setup] = []
+    i = 1
 
-    for i in range(1, len(htf) - 1):
-        ref_high = float(htf["High"].iloc[i])
-        ref_low = float(htf["Low"].iloc[i])
-        eq = (ref_high + ref_low) / 2.0
-        rng = ref_high - ref_low
+    while i < len(htf) - 2:
+        # Initial reference
+        ref_h = float(hh[i])
+        ref_l = float(hl[i])
+        eq = (ref_h + ref_l) / 2.0
+        rng = ref_h - ref_l
         if rng <= 0 or np.isnan(htf_atr.iloc[i]):
+            i += 1
             continue
 
-        form_start = htf.index[i + 1]
-        form_end = htf.index[i + 2] if i + 2 < len(htf) else htf.index[-1] + pd.Timedelta(days=2)
+        found = False
+        active_ref_h = ref_h
+        active_ref_l = ref_l
+        active_eq = eq
+        active_ref_time = ht[i]
 
-        # CTF bars inside the forming HTF candle
-        left = ct.searchsorted(form_start)
-        right = ct.searchsorted(form_end)
-        if right - left < 3:
-            continue
-
-        sh = ch[left:right]
-        sl = cl[left:right]
-
-        # ---- SELL: sweep high then return below ----
-        swept = False
-        ret = False
-        ret_idx = None
-        for k in range(len(sh)):
-            if not swept and sh[k] > ref_high:
-                swept = True
-            if swept and not ret and sl[k] < ref_high:
-                ret = True
-                ret_idx = left + k
+        for k in range(1, max_look + 1):
+            j = i + k
+            if j >= len(htf) - 1:
                 break
 
-        if swept and ret:
-            ret_time = ct[ret_idx]
-            # first unmitigated bearish FVG after return, preferably premium
-            fvg = None
-            atr_ref = ctf_atr.loc[ret_time] if ret_time in ctf_atr.index else htf_atr.iloc[i]
-            min_gap = float(min_gap_atr * atr_ref) if not np.isnan(atr_ref) else 0.0
-            for f in bear_fvgs:
-                if f["time"] <= ret_time:
-                    continue
-                if f["gap"] < min_gap:
-                    continue
-                if is_mitigated(f, ch, cl):
-                    continue
-                mid = (f["bot"] + f["top"]) / 2.0
-                if require_eq_side and mid < eq:
-                    continue
-                # age limit (rough)
-                age_bars = f["i"] - ret_idx
-                if age_bars > max_fvg_age_bars:
-                    continue
-                fvg = f
+            bar_h = float(hh[j])
+            bar_l = float(hl[j])
+
+            swept_high = bar_h > active_ref_h
+            swept_low = bar_l < active_ref_l
+
+            if not swept_high and not swept_low:
+                # No sweep on this bar
+                if mode == "roll":
+                    # Follow-on: update active reference to this candle
+                    active_ref_h = bar_h
+                    active_ref_l = bar_l
+                    active_eq = (active_ref_h + active_ref_l) / 2.0
+                    active_ref_time = ht[j]
+                # mode == "keep" → do nothing, keep original
+                if mode == "strict":
+                    break
+                continue
+
+            # Sweep detected on this HTF bar → look for intrabar return on LTF
+            form_start = ht[j]
+            form_end = ht[j + 1] if j + 1 < len(ht) else ht[-1] + pd.Timedelta(days=2)
+            left = ct.searchsorted(form_start)
+            right = ct.searchsorted(form_end)
+            if right - left < 3:
+                if mode == "strict":
+                    break
+                continue
+
+            sh = ch[left:right]
+            sl = cl[left:right]
+
+            # ---- SELL path ----
+            if swept_high:
+                swept = False
+                ret = False
+                ret_idx = None
+                for m in range(len(sh)):
+                    if not swept and sh[m] > active_ref_h:
+                        swept = True
+                    if swept and not ret and sl[m] < active_ref_h:
+                        ret = True
+                        ret_idx = left + m
+                        break
+
+                if swept and ret:
+                    ret_time = ct[ret_idx]
+                    # First unmitigated bearish FVG after return (premium side)
+                    fvg = None
+                    atr_ref = ctf_atr.loc[ret_time] if ret_time in ctf_atr.index else htf_atr.iloc[i]
+                    min_gap = float(min_gap_atr * atr_ref) if not np.isnan(atr_ref) else 0.0
+                    for f in bear_fvgs:
+                        if f["time"] <= ret_time:
+                            continue
+                        if f["gap"] < min_gap:
+                            continue
+                        if is_mitigated(f, ch, cl):
+                            continue
+                        mid = (f["bot"] + f["top"]) / 2.0
+                        if require_eq_side and mid < active_eq:
+                            continue
+                        age_bars = f["i"] - ret_idx
+                        if age_bars > max_fvg_age_bars:
+                            continue
+                        fvg = f
+                        break
+
+                    if fvg is not None:
+                        setups.append(S59Setup(
+                            market=market,
+                            htf=htf_name,
+                            ctf=ctf_name,
+                            ref_time=active_ref_time,
+                            form_start=form_start,
+                            direction=-1,
+                            ref_high=active_ref_h,
+                            ref_low=active_ref_l,
+                            eq=active_eq,
+                            sweep_extreme=active_ref_h,
+                            sweep_time=ct[ret_idx],
+                            return_time=ret_time,
+                            look_forward=k,
+                            fvg_time=pd.Timestamp(fvg["time"]),
+                            fvg_bot=fvg["bot"],
+                            fvg_top=fvg["top"],
+                            fvg_mid=(fvg["bot"] + fvg["top"]) / 2.0,
+                            label="SELL",
+                        ))
+                        found = True
+
+            # ---- BUY path ----
+            if not found and swept_low:
+                swept = False
+                ret = False
+                ret_idx = None
+                for m in range(len(sl)):
+                    if not swept and sl[m] < active_ref_l:
+                        swept = True
+                    if swept and not ret and sh[m] > active_ref_l:
+                        ret = True
+                        ret_idx = left + m
+                        break
+
+                if swept and ret:
+                    ret_time = ct[ret_idx]
+                    fvg = None
+                    atr_ref = ctf_atr.loc[ret_time] if ret_time in ctf_atr.index else htf_atr.iloc[i]
+                    min_gap = float(min_gap_atr * atr_ref) if not np.isnan(atr_ref) else 0.0
+                    for f in bull_fvgs:
+                        if f["time"] <= ret_time:
+                            continue
+                        if f["gap"] < min_gap:
+                            continue
+                        if is_mitigated(f, ch, cl):
+                            continue
+                        mid = (f["bot"] + f["top"]) / 2.0
+                        if require_eq_side and mid > active_eq:
+                            continue
+                        age_bars = f["i"] - ret_idx
+                        if age_bars > max_fvg_age_bars:
+                            continue
+                        fvg = f
+                        break
+
+                    if fvg is not None:
+                        setups.append(S59Setup(
+                            market=market,
+                            htf=htf_name,
+                            ctf=ctf_name,
+                            ref_time=active_ref_time,
+                            form_start=form_start,
+                            direction=+1,
+                            ref_high=active_ref_h,
+                            ref_low=active_ref_l,
+                            eq=active_eq,
+                            sweep_extreme=active_ref_l,
+                            sweep_time=ct[ret_idx],
+                            return_time=ret_time,
+                            look_forward=k,
+                            fvg_time=pd.Timestamp(fvg["time"]),
+                            fvg_bot=fvg["bot"],
+                            fvg_top=fvg["top"],
+                            fvg_mid=(fvg["bot"] + fvg["top"]) / 2.0,
+                            label="BUY",
+                        ))
+                        found = True
+
+            if found:
+                break
+            if mode == "strict":
                 break
 
-            if fvg is not None:
-                setups.append(S59Setup(
-                    market=market,
-                    htf=htf_name,
-                    ctf=ctf_name,
-                    ref_time=htf.index[i],
-                    form_start=form_start,
-                    direction=-1,
-                    ref_high=ref_high,
-                    ref_low=ref_low,
-                    eq=eq,
-                    sweep_extreme=ref_high,
-                    sweep_time=ct[ret_idx],  # approximate
-                    return_time=ret_time,
-                    fvg_time=pd.Timestamp(fvg["time"]),
-                    fvg_bot=fvg["bot"],
-                    fvg_top=fvg["top"],
-                    fvg_mid=(fvg["bot"] + fvg["top"]) / 2.0,
-                    label="SELL",
-                ))
-
-        # ---- BUY: sweep low then return above ----
-        swept = False
-        ret = False
-        ret_idx = None
-        for k in range(len(sl)):
-            if not swept and sl[k] < ref_low:
-                swept = True
-            if swept and not ret and sh[k] > ref_low:
-                ret = True
-                ret_idx = left + k
-                break
-
-        if swept and ret:
-            ret_time = ct[ret_idx]
-            fvg = None
-            atr_ref = ctf_atr.loc[ret_time] if ret_time in ctf_atr.index else htf_atr.iloc[i]
-            min_gap = float(min_gap_atr * atr_ref) if not np.isnan(atr_ref) else 0.0
-            for f in bull_fvgs:
-                if f["time"] <= ret_time:
-                    continue
-                if f["gap"] < min_gap:
-                    continue
-                if is_mitigated(f, ch, cl):
-                    continue
-                mid = (f["bot"] + f["top"]) / 2.0
-                if require_eq_side and mid > eq:
-                    continue
-                age_bars = f["i"] - ret_idx
-                if age_bars > max_fvg_age_bars:
-                    continue
-                fvg = f
-                break
-
-            if fvg is not None:
-                setups.append(S59Setup(
-                    market=market,
-                    htf=htf_name,
-                    ctf=ctf_name,
-                    ref_time=htf.index[i],
-                    form_start=form_start,
-                    direction=+1,
-                    ref_high=ref_high,
-                    ref_low=ref_low,
-                    eq=eq,
-                    sweep_extreme=ref_low,
-                    sweep_time=ct[ret_idx],
-                    return_time=ret_time,
-                    fvg_time=pd.Timestamp(fvg["time"]),
-                    fvg_bot=fvg["bot"],
-                    fvg_top=fvg["top"],
-                    fvg_mid=(fvg["bot"] + fvg["top"]) / 2.0,
-                    label="BUY",
-                ))
+        # Advance index
+        if found:
+            i = j + 1
+        else:
+            i += 1
 
     return setups
 
@@ -313,7 +381,7 @@ def simulate_trade(
     setup: S59Setup,
     ctf: pd.DataFrame,
     entry_mode: str = "mid",
-    target_mode: str = "EQ",          # "EQ", "FULL", "RR2.0", "RR2.5", "BE_AT_EQ_THEN_FULL"
+    target_mode: str = "BE_AT_EQ_THEN_FULL",
     sl_buffer_atr: float = 0.10,
     cost_r: float = 0.05,
     atr_series: Optional[pd.Series] = None,
@@ -326,8 +394,7 @@ def simulate_trade(
       FULL                — fixed target at opposite extreme
       RR2.0 / RR2.5       — fixed risk-reward
       BE_AT_EQ_THEN_FULL  — when price first hits EQ, move stop to break-even;
-                            then continue targeting FULL. Exit at BE if reversed,
-                            or at FULL if reached.
+                            then continue targeting FULL.
     """
     if setup.fvg_mid is None or setup.fvg_time is None:
         return None
@@ -359,34 +426,16 @@ def simulate_trade(
                 entry_time = t
                 entry_idx = ctf.index.get_loc(t)
                 break
-    elif entry_mode == "retest":
-        left = False
-        for t, row in after.iterrows():
-            if setup.direction < 0:
-                if row["Low"] < setup.fvg_bot:
-                    left = True
-                if left and row["High"] >= setup.fvg_bot:
-                    entry_price = setup.fvg_mid
-                    entry_time = t
-                    entry_idx = ctf.index.get_loc(t)
-                    break
-            else:
-                if row["High"] > setup.fvg_top:
-                    left = True
-                if left and row["Low"] <= setup.fvg_top:
-                    entry_price = setup.fvg_mid
-                    entry_time = t
-                    entry_idx = ctf.index.get_loc(t)
-                    break
-    else:  # broken
-        for t, row in after.iterrows():
-            if setup.direction < 0 and row["Close"] < setup.fvg_bot:
-                entry_price = row["Close"]
+    else:
+        # fallback to mid
+        for j, (t, row) in enumerate(after.iterrows()):
+            if setup.direction < 0 and row["High"] >= setup.fvg_mid:
+                entry_price = setup.fvg_mid
                 entry_time = t
                 entry_idx = ctf.index.get_loc(t)
                 break
-            if setup.direction > 0 and row["Close"] > setup.fvg_top:
-                entry_price = row["Close"]
+            if setup.direction > 0 and row["Low"] <= setup.fvg_mid:
+                entry_price = setup.fvg_mid
                 entry_time = t
                 entry_idx = ctf.index.get_loc(t)
                 break
@@ -413,7 +462,7 @@ def simulate_trade(
         return None
 
     original_stop = stop
-    be_price = entry_price  # break-even level
+    be_price = entry_price
 
     # --- Target ---
     if target_mode == "EQ":
@@ -424,11 +473,10 @@ def simulate_trade(
         rr = float(target_mode[2:])
         target = entry_price - rr * risk if setup.direction < 0 else entry_price + rr * risk
     elif target_mode == "BE_AT_EQ_THEN_FULL":
-        target = setup.ref_low if setup.direction < 0 else setup.ref_high  # ultimate target = FULL
+        target = setup.ref_low if setup.direction < 0 else setup.ref_high
     else:
         target = setup.eq
 
-    # Directional sanity
     if setup.direction < 0 and target >= entry_price:
         return None
     if setup.direction > 0 and target <= entry_price:
@@ -447,7 +495,6 @@ def simulate_trade(
         bar_l = cl[j]
         t = ct[j]
 
-        # Update MFE / MAE
         if setup.direction < 0:
             fav = (entry_price - bar_l) / risk
             adv = (bar_h - entry_price) / risk
@@ -457,16 +504,16 @@ def simulate_trade(
         mfe = max(mfe, fav)
         mae = max(mae, adv)
 
-        # BE logic for BE_AT_EQ_THEN_FULL
+        # BE logic
         if target_mode == "BE_AT_EQ_THEN_FULL" and not moved_to_be:
             if setup.direction < 0 and bar_l <= setup.eq:
-                stop = be_price  # move stop to entry
+                stop = be_price
                 moved_to_be = True
             elif setup.direction > 0 and bar_h >= setup.eq:
                 stop = be_price
                 moved_to_be = True
 
-        # Check stop
+        # Check stop / target
         if setup.direction < 0:
             if bar_h >= stop:
                 hit = "BE" if moved_to_be and abs(stop - be_price) < 1e-9 else "SL"
@@ -495,7 +542,6 @@ def simulate_trade(
     else:
         r_mult = (exit_price - entry_price) / risk - cost_r
 
-    # Update setup with fill info
     setup.entry_time = entry_time
     setup.entry_price = entry_price
     setup.stop = original_stop
@@ -516,13 +562,14 @@ def run_backtest(
     market: str,
     htf_df: pd.DataFrame,
     ctf_df: pd.DataFrame,
-    htf_name: str = "D1",
-    ctf_name: str = "H1",
-    target_mode: str = "EQ",
+    htf_name: str = "H4",
+    ctf_name: str = "M15",
+    mode: str = "roll",
+    target_mode: str = "BE_AT_EQ_THEN_FULL",
     entry_mode: str = "mid",
     cost_r: float = 0.05,
     sl_buffer_atr: float = 0.10,
-    min_gap_atr: float = 0.0,
+    max_look: int = 6,
 ) -> List[TradeResult]:
     """Full detect + simulate pipeline."""
     setups = detect_s59_setups(
@@ -530,7 +577,8 @@ def run_backtest(
         market=market,
         htf_name=htf_name,
         ctf_name=ctf_name,
-        min_gap_atr=min_gap_atr,
+        mode=mode,
+        max_look=max_look,
     )
     atr_s = compute_atr(ctf_df)
     results = []
@@ -585,19 +633,34 @@ def summarize(results: List[TradeResult]) -> dict:
 DATA_DIR = Path("/home/workdir/artifacts/data (1)")
 
 def load_ohlc(market: str, tf: str) -> pd.DataFrame:
+    """Robust loader that handles both clean and messy source files."""
     path = DATA_DIR / f"{market}_{tf}.csv"
     if not path.exists():
         return pd.DataFrame()
-    df = pd.read_csv(path, sep="\t", header=0, index_col=False, on_bad_lines="skip")
-    df = df.iloc[:, :6]
-    df.columns = ["Time", "Open", "High", "Low", "Close", "Volume"]
+
+    rows = []
+    with open(path) as f:
+        header = f.readline()
+        for line in f:
+            parts = line.strip().replace(",", "\t").split("\t")
+            if len(parts) < 6:
+                continue
+            rows.append(parts[:6])
+
+    if not rows:
+        return pd.DataFrame()
+
+    df = pd.DataFrame(rows, columns=["Time", "Open", "High", "Low", "Close", "Volume"])
     df["Time"] = pd.to_datetime(df["Time"], errors="coerce")
-    df = df.dropna(subset=["Time"]).sort_values("Time").reset_index(drop=True)
     for c in ["Open", "High", "Low", "Close", "Volume"]:
         df[c] = pd.to_numeric(df[c], errors="coerce")
-    df = df.dropna(subset=["Open", "High", "Low", "Close"]).set_index("Time")
-    return df
+    df = df.dropna(subset=["Time", "Open", "High", "Low", "Close"])
+    df = df.sort_values("Time").reset_index(drop=True)
+    return df.set_index("Time")
 
 
 if __name__ == "__main__":
-    print("S59 detection module loaded. Use detect_s59_setups() / run_backtest().")
+    print("S59 Detection Module v2.0 (ROLL default)")
+    print("Modes: roll (default) | keep | strict")
+    print("Targets: EQ | FULL | RR2.0 | RR2.5 | BE_AT_EQ_THEN_FULL")
+    print("Ready. Use detect_s59_setups() / run_backtest() / load_ohlc()")

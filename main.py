@@ -64,6 +64,7 @@ Arm the limit <b>before</b> price revisits the zone.
 • Stop Loss: {_fmt(s['stop'])}
 • Target 1 (EQ): {_fmt(s['tp_eq'])}  ·  R:R ≈ {s['rr_eq']}
 • Target 2 (Full): {_fmt(s['tp_full'])}
+• Manage: <b>BE at EQ → trail to FULL</b>
 
 📡 Last: {_fmt(s['last'])}  ·  FVG age: {s['age_bars']} bar(s)
 
@@ -74,7 +75,7 @@ Arm the limit <b>before</b> price revisits the zone.
 def run_loop():
     print("=" * 64, flush=True)
     print("  ██  VERTEX VICTOR  ·  EDGE LAB LIVE  ██", flush=True)
-    print("  Turning point. Victor.  ·  S59 pre-retest", flush=True)
+    print("  Turning point. Victor.  ·  roll · mid · BE@EQ→FULL", flush=True)
     print("=" * 64, flush=True)
     for r in ROUTES:
         print(f"  #{r['rank']:02d}  {r['market']:7s}  {r['label']}", flush=True)

@@ -31,6 +31,10 @@ ROUTES = [
 
 MAX_FVG_AGE = {"M15": 3, "H1": 2}
 SL_BUFFER_ATR = 0.10
+MODE = "roll"
+MAX_LOOK = 6
+ENTRY_MODE = "mid"
+TARGET_MODE = "BE_AT_EQ_THEN_FULL"
 
 
 def ohlc_to_df(ohlc: dict) -> pd.DataFrame:
@@ -77,6 +81,8 @@ def scan_route(ohlc_htf: dict, ohlc_ltf: dict, route: dict) -> List[dict]:
             market=market,
             htf_name=route["htf"],
             ctf_name=route["ltf"],
+            mode="roll",
+            max_look=6,
             min_gap_atr=0.0,
             max_fvg_age_bars=48,
             require_eq_side=True,
@@ -158,6 +164,9 @@ def scan_route(ohlc_htf: dict, ohlc_ltf: dict, route: dict) -> List[dict]:
             "tp_eq": round(tp_eq, d),
             "tp_full": round(tp_full, d),
             "rr_eq": round(rr_eq, 2),
+            "entry_mode": ENTRY_MODE,
+            "target_mode": TARGET_MODE,
+            "mode": MODE,
             "age_bars": age,
             "last": round(last, d),
             "priority": 1000 - route["rank"],
