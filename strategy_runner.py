@@ -1,4 +1,4 @@
-"""VERTEX VICTOR — ranked S59 pre-retest scanner."""
+"""VERTEX VICTOR — S59 pre-retest scanner (locked pair set)."""
 from __future__ import annotations
 from data_feed import get_ohlc, clear_cache
 from s59_engine import scan_route, ROUTES
@@ -17,11 +17,11 @@ def check_all():
         return cache[k]
 
     total = len(ROUTES)
-    print("  ── VERTEX VICTOR  ·  S59 PRE-RETEST ──", flush=True)
+    print("  ── VERTEX VICTOR  ·  S59 PRE-RETEST (ROLL set) ──", flush=True)
 
     for i, r in enumerate(ROUTES, 1):
         stats["scanned"] += 1
-        tag = f"[{i}/{total}] #{r['rank']} {r['market']:7s} {r['label']}"
+        tag = f"[{i:02d}/{total}] #{r['rank']:02d} {r['market']:7s} {r['label']}"
         try:
             htf = fetch(r["market"], r["htf"])
             ltf = fetch(r["market"], r["ltf"])
@@ -62,12 +62,7 @@ def check_all():
 
 
 def select_best(signals):
-    """
-    Dedup:
-      - identical key once
-      - same market + HTF + direction → best rank / freshest
-    EURUSD H4→M15 and D1→H1 can both alert (different HTF).
-    """
+    """Dedup by key; allow EURUSD D1 and H4 both (different HTF)."""
     if not signals:
         return []
     by_key = {}

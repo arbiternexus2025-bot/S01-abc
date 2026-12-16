@@ -1,7 +1,7 @@
 """
 ================================================================================
   VERTEX VICTOR  ·  EDGE LAB LIVE
-  The turning point. The victor.
+  Turning point. Victor.
 
   S59 Intrabar CRT + LTF FVG — PRE-RETEST alerts
   CRH · CRL · EQ · FVG · LIMIT · SL
@@ -36,7 +36,6 @@ def format_vv(s):
     is_sell = s["direction"] == "SELL"
     colour = "🔴" if is_sell else "🟢"
     arrow = "▼ SELL" if is_sell else "▲ BUY"
-    side = "SELL" if is_sell else "BUY"
     order = "SELL LIMIT" if is_sell else "BUY LIMIT"
 
     return f"""
@@ -47,8 +46,8 @@ def format_vv(s):
 {colour}  <b>{arrow}</b>
 ━━━━━━━━━━━━━━━━━━━━
 
-The range has been swept and returned. An unmitigated FVG is locked.
-Place the limit <b>before</b> price revisits the zone.
+CRT range swept & returned. Unmitigated FVG locked.
+Arm the limit <b>before</b> price revisits the zone.
 
 📐 <b>CANDLE RANGE (HTF)</b>
 • CRH (High): {_fmt(s['crh'])}
@@ -66,10 +65,9 @@ Place the limit <b>before</b> price revisits the zone.
 • Target 1 (EQ): {_fmt(s['tp_eq'])}  ·  R:R ≈ {s['rr_eq']}
 • Target 2 (Full): {_fmt(s['tp_full'])}
 
-📡 Last price: {_fmt(s['last'])}
-⏱ FVG age: {s['age_bars']} LTF bar(s)
+📡 Last: {_fmt(s['last'])}  ·  FVG age: {s['age_bars']} bar(s)
 
-🔥 Arm the limit now. Do not chase if the zone is already spent.
+🔥 Place the limit now. Do not chase a spent zone.
 """.strip()
 
 
@@ -79,7 +77,7 @@ def run_loop():
     print("  Turning point. Victor.  ·  S59 pre-retest", flush=True)
     print("=" * 64, flush=True)
     for r in ROUTES:
-        print(f"  #{r['rank']}  {r['market']:7s}  {r['label']}", flush=True)
+        print(f"  #{r['rank']:02d}  {r['market']:7s}  {r['label']}", flush=True)
     print(f"  Poll    : every {SCAN_EVERY}s", flush=True)
     print("=" * 64, flush=True)
 

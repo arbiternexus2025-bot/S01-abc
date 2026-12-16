@@ -1,48 +1,34 @@
 """
 VERTEX VICTOR — S59 Pre-Retest Alert Engine
 ==========================================
-When CRT + LTF FVG locks (BEFORE price retests the FVG):
-  alert CRH / CRL / EQ / FVG zone / LIMIT / SL
+Alert BEFORE FVG retest with:
+  CRH · CRL · EQ · FVG zone · LIMIT (mid) · SL
 
-Limit = FVG midpoint (champion "mid" entry)
-SL    = beyond sweep extreme + 0.10 ATR (CTF)
-TP    = EQ (primary)
-
-Freshness: FVG must be on one of the last few LTF bars → not late.
+Fresh FVG only (anti late delivery).
 """
 from __future__ import annotations
 import numpy as np
 import pandas as pd
 from datetime import datetime, timezone
-from typing import List, Dict, Any, Optional
+from typing import List
 
 from S59_detection import detect_s59_setups, compute_atr
 
-# Ranked live routes (research champions)
+# User locked combination — EURUSD D1→H1 + all listed H4→M15
 ROUTES = [
-    # EURUSD dual
-    {"rank": 1,  "market": "EURUSD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
-    {"rank": 2,  "market": "EURUSD", "htf": "D1", "ltf": "H1",  "label": "D1→H1"},
-    # H4→M15 majors + minors
-    {"rank": 3,  "market": "GBPUSD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
-    {"rank": 4,  "market": "USDJPY", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
-    {"rank": 5,  "market": "AUDUSD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
-    {"rank": 6,  "market": "USDCAD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
-    {"rank": 7,  "market": "USDCHF", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
-    {"rank": 8,  "market": "GBPJPY", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
-    {"rank": 9,  "market": "EURJPY", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
-    {"rank": 10, "market": "EURGBP", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
-    {"rank": 11, "market": "AUDJPY", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
-    {"rank": 12, "market": "GBPAUD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
-    {"rank": 13, "market": "GBPCAD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
-    {"rank": 14, "market": "EURAUD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
-    {"rank": 15, "market": "AUDNZD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
-    {"rank": 16, "market": "EURCAD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
-    {"rank": 17, "market": "XAUUSD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
-    # optional metal kept if previously strong — user list did not include XAU; omit to match list
+    {"rank": 1,  "market": "EURUSD", "htf": "D1", "ltf": "H1",  "label": "D1→H1"},
+    {"rank": 2,  "market": "EURUSD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
+    {"rank": 3,  "market": "AUDCAD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
+    {"rank": 4,  "market": "EURGBP", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
+    {"rank": 5,  "market": "GBPCAD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
+    {"rank": 6,  "market": "XAGUSD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
+    {"rank": 7,  "market": "EURJPY", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
+    {"rank": 8,  "market": "USDJPY", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
+    {"rank": 9,  "market": "GBPUSD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
+    {"rank": 10, "market": "XAUUSD", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
+    {"rank": 11, "market": "USDCHF", "htf": "H4", "ltf": "M15", "label": "H4→M15"},
 ]
 
-# FVG age (LTF bars) — only pre-retest window
 MAX_FVG_AGE = {"M15": 3, "H1": 2}
 SL_BUFFER_ATR = 0.10
 
@@ -69,8 +55,8 @@ def ohlc_to_df(ohlc: dict) -> pd.DataFrame:
 
 
 def _digits(market: str) -> int:
-    if market == "XAUUSD":
-        return 2
+    if market in ("XAUUSD", "XAGUSD"):
+        return 3 if market == "XAGUSD" else 2
     if "JPY" in market:
         return 3
     return 5
@@ -107,11 +93,9 @@ def scan_route(ohlc_htf: dict, ohlc_ltf: dict, route: dict) -> List[dict]:
     d = _digits(market)
     out: List[dict] = []
 
-    # Only the most recent setups
-    for s in setups[-8:]:
+    for s in setups[-10:]:
         if s.fvg_time is None or s.fvg_mid is None:
             continue
-        # Freshness: FVG on last max_age LTF bars
         try:
             if s.fvg_time in ltf.index:
                 pos = ltf.index.get_loc(s.fvg_time)
@@ -125,38 +109,32 @@ def scan_route(ohlc_htf: dict, ohlc_ltf: dict, route: dict) -> List[dict]:
         if age < 0 or age > max_age:
             continue
 
-        # Limit = FVG mid (pre-retest placement)
         limit = float(s.fvg_mid)
         fvg_bot = float(s.fvg_bot)
         fvg_top = float(s.fvg_top)
 
-        # SL beyond sweep extreme + ATR buffer
         atr_v = float(atr.iloc[pos]) if pos < len(atr) and not np.isnan(atr.iloc[pos]) else abs(s.ref_high - s.ref_low) * 0.1
         buf = SL_BUFFER_ATR * atr_v
-        if s.direction < 0:  # SELL
+        if s.direction < 0:
             stop = float(s.sweep_extreme) + buf
             side = "SELL"
-            # risk for RR display
             risk = stop - limit
-            if risk <= 0:
-                continue
         else:
             stop = float(s.sweep_extreme) - buf
             side = "BUY"
             risk = limit - stop
-            if risk <= 0:
-                continue
+        if risk <= 0:
+            continue
 
         tp_eq = float(s.eq)
         tp_full = float(s.ref_low if s.direction < 0 else s.ref_high)
         rr_eq = abs(tp_eq - limit) / risk if risk > 0 else 0.0
 
-        # Skip if limit already traded through aggressively (late)
         last = float(ltf["Close"].iloc[-1])
         last_h = float(ltf["High"].iloc[-1])
         last_l = float(ltf["Low"].iloc[-1])
+        # too late if entire FVG already traded through
         if side == "SELL" and last_l < fvg_bot:
-            # already cut through whole FVG — too late for clean limit
             continue
         if side == "BUY" and last_h > fvg_top:
             continue
@@ -169,8 +147,8 @@ def scan_route(ohlc_htf: dict, ohlc_ltf: dict, route: dict) -> List[dict]:
             "ltf": route["ltf"],
             "pair": route["label"],
             "direction": side,
-            "crh": round(float(s.ref_high), d),   # Candle Range High
-            "crl": round(float(s.ref_low), d),    # Candle Range Low
+            "crh": round(float(s.ref_high), d),
+            "crl": round(float(s.ref_low), d),
             "eq": round(float(s.eq), d),
             "sweep_extreme": round(float(s.sweep_extreme), d),
             "fvg_bot": round(fvg_bot, d),

@@ -6,10 +6,9 @@ import numpy as np
 from datetime import datetime
 
 SYMBOL_MAP = {
-    "EURUSD": "EURUSD", "GBPUSD": "GBPUSD", "USDJPY": "USDJPY", "AUDUSD": "AUDUSD",
-    "USDCAD": "USDCAD", "USDCHF": "USDCHF", "GBPJPY": "GBPJPY", "EURJPY": "EURJPY",
-    "EURGBP": "EURGBP", "AUDJPY": "AUDJPY", "GBPAUD": "GBPAUD", "GBPCAD": "GBPCAD",
-    "EURAUD": "EURAUD", "AUDNZD": "AUDNZD", "EURCAD": "EURCAD", "XAUUSD": "XAUUSD",
+    "EURUSD": "EURUSD", "GBPUSD": "GBPUSD", "USDJPY": "USDJPY", "USDCHF": "USDCHF",
+    "EURJPY": "EURJPY", "EURGBP": "EURGBP", "GBPCAD": "GBPCAD", "AUDCAD": "AUDCAD",
+    "XAUUSD": "XAUUSD", "XAGUSD": "XAGUSD",
 }
 
 INTERVAL_MAP = {
@@ -50,7 +49,7 @@ def get_ohlc(market: str, tf: str, limit: int = 400, use_cache: bool = True):
         )
         data = r.json()
         if "bars" not in data:
-            print(f"[DATA] {market} {tf}: {str(data)[:120]}", flush=True)
+            print(f"[DATA] {market} {tf}: {str(data)[:140]}", flush=True)
             return None
         bars = [b for b in data["bars"] if not b.get("isOpen", False)]
         bars = list(reversed(bars))
