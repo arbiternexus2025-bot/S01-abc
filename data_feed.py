@@ -1,4 +1,4 @@
-"""VERTEX VICTOR — biquote OHLC feed."""
+"""VERTEX VICTOR — biquote OHLC with forming bar (intrabar HTF)."""
 from __future__ import annotations
 import time
 import requests
@@ -6,17 +6,21 @@ import numpy as np
 from datetime import datetime
 
 SYMBOL_MAP = {
-    "EURUSD": "EURUSD", "GBPUSD": "GBPUSD", "USDJPY": "USDJPY", "USDCHF": "USDCHF",
+    "EURUSD": "EURUSD", "GBPUSD": "GBPUSD", "USDJPY": "USDJPY",
     "EURJPY": "EURJPY", "EURGBP": "EURGBP", "GBPCAD": "GBPCAD", "AUDCAD": "AUDCAD",
-    "XAUUSD": "XAUUSD", "XAGUSD": "XAGUSD",
 }
 
 INTERVAL_MAP = {
-    "M15": "15m", "H1": "1h", "H4": "4h", "D1": "1d",
+    "M5": "5m",
+    "M15": "15m",
+    "H1": "1h",
+    "H4": "4h",
 }
 
 _CACHE: dict = {}
-_CACHE_TTL = 35.0
+_CACHE_TTL = 20.0
+
+_TF_SECS = {"M5": 300, "M15": 900, "H1": 3600, "H4": 14400}
 
 
 def _parse_time(s):
@@ -30,17 +34,16 @@ def get_ohlc(market: str, tf: str, limit: int = 400, use_cache: bool = True):
     key = (market, tf)
     now = time.time()
     if use_cache and key in _CACHE:
-        ts, ohlc = _CACHE[key]
+        ts, payload = _CACHE[key]
         if now - ts < _CACHE_TTL:
-            return ohlc
+            return payload
 
     symbol = SYMBOL_MAP.get(market, market)
     interval = INTERVAL_MAP.get(tf)
     if not interval:
         return None
 
-    lim = {"D1": 250, "H4": 400, "H1": 400, "M15": 600}.get(tf, limit)
-
+    lim = {"H4": 300, "H1": 400, "M15": 500, "M5": 600}.get(tf, limit)
     try:
         r = requests.get(
             f"https://biquote.io/api/{symbol}/ohlc",
@@ -51,21 +54,45 @@ def get_ohlc(market: str, tf: str, limit: int = 400, use_cache: bool = True):
         if "bars" not in data:
             print(f"[DATA] {market} {tf}: {str(data)[:140]}", flush=True)
             return None
-        bars = [b for b in data["bars"] if not b.get("isOpen", False)]
-        bars = list(reversed(bars))
-        need = {"D1": 40, "H4": 80, "H1": 100, "M15": 150}.get(tf, 80)
-        if len(bars) < need:
-            print(f"[DATA] {market} {tf}: only {len(bars)} bars", flush=True)
+
+        bars = list(reversed(data["bars"]))
+        closed = [b for b in bars if not b.get("isOpen", False)]
+        forming_raw = next((b for b in bars if b.get("isOpen", False)), None)
+
+        if forming_raw is None and bars:
+            last = bars[-1]
+            t = _parse_time(last.get("openTime", last.get("time", "")))
+            secs = _TF_SECS.get(tf, 3600)
+            if t > 0 and (now - t) < secs * 1.12:
+                forming_raw = last
+                closed = [b for b in closed if b is not last]
+
+        need = {"H4": 40, "H1": 60, "M15": 120, "M5": 150}.get(tf, 80)
+        if len(closed) < need:
+            print(f"[DATA] {market} {tf}: only {len(closed)} closed", flush=True)
             return None
-        ohlc = {
-            "open": np.array([float(b["open"]) for b in bars]),
-            "high": np.array([float(b["high"]) for b in bars]),
-            "low": np.array([float(b["low"]) for b in bars]),
-            "close": np.array([float(b["close"]) for b in bars]),
-            "time": np.array([_parse_time(b.get("openTime", b.get("time", ""))) for b in bars]),
+
+        def col(name, src):
+            return np.array([float(b[name]) for b in src])
+
+        payload = {
+            "open": col("open", closed),
+            "high": col("high", closed),
+            "low": col("low", closed),
+            "close": col("close", closed),
+            "time": np.array([_parse_time(b.get("openTime", b.get("time", ""))) for b in closed]),
+            "forming": None,
         }
-        _CACHE[key] = (now, ohlc)
-        return ohlc
+        if forming_raw is not None:
+            payload["forming"] = {
+                "open": float(forming_raw["open"]),
+                "high": float(forming_raw["high"]),
+                "low": float(forming_raw["low"]),
+                "close": float(forming_raw["close"]),
+                "time": _parse_time(forming_raw.get("openTime", forming_raw.get("time", ""))),
+            }
+        _CACHE[key] = (now, payload)
+        return payload
     except Exception as e:
         print(f"[DATA] {market} {tf}: {e}", flush=True)
         return None

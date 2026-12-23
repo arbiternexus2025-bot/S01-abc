@@ -1,4 +1,4 @@
-"""VERTEX VICTOR — S59 pre-retest scanner (locked pair set)."""
+"""VERTEX VICTOR scanner — H4→M15 + H1→M5."""
 from __future__ import annotations
 from data_feed import get_ohlc, clear_cache
 from s59_engine import scan_route, ROUTES
@@ -6,7 +6,7 @@ from s59_engine import scan_route, ROUTES
 
 def check_all():
     results = []
-    stats = {"SETUP": 0, "no_data": 0, "quiet": 0, "error": 0, "scanned": 0}
+    stats = {"SETUP": 0, "no_data": 0, "quiet": 0, "error": 0, "scanned": 0, "no_forming": 0}
     clear_cache()
     cache = {}
 
@@ -17,11 +17,11 @@ def check_all():
         return cache[k]
 
     total = len(ROUTES)
-    print("  ── VERTEX VICTOR  ·  S59 PRE-RETEST · mode=roll · mid · BE@EQ→FULL ──", flush=True)
+    print("  ── VERTEX VICTOR  ·  sweep→re-enter [CRL,CRH]  ·  NO CLOSE ──", flush=True)
 
     for i, r in enumerate(ROUTES, 1):
         stats["scanned"] += 1
-        tag = f"[{i:02d}/{total}] #{r['rank']:02d} {r['market']:7s} {r['label']}"
+        tag = f"[{i:02d}/{total}] #{r['rank']} {r['market']:7s} {r['label']}"
         try:
             htf = fetch(r["market"], r["htf"])
             ltf = fetch(r["market"], r["ltf"])
@@ -29,11 +29,16 @@ def check_all():
                 print(f"  {tag}  ·  NO DATA", flush=True)
                 stats["no_data"] += 1
                 continue
+            if not htf.get("forming"):
+                print(f"  {tag}  ·  no {r['htf']} forming bar", flush=True)
+                stats["no_forming"] += 1
+                continue
             sigs = scan_route(htf, ltf, r)
             if not sigs:
+                f = htf["forming"]
                 print(
-                    f"  {tag}  ·  quiet  "
-                    f"(HTF={len(htf['close'])} LTF={len(ltf['close'])})",
+                    f"  {tag}  ·  watching  "
+                    f"live={f['close']:.5f} H={f['high']:.5f} L={f['low']:.5f}",
                     flush=True,
                 )
                 stats["quiet"] += 1
@@ -41,8 +46,9 @@ def check_all():
             for s in sigs:
                 print(
                     f"  {tag}  🎯 {s['direction']:4s}  "
-                    f"LIMIT={s['limit']} SL={s['stop']} EQ={s['eq']}  "
-                    f"FVG {s['fvg_bot']}→{s['fvg_top']}  age={s['age_bars']}",
+                    f"CRH={s['crh']} CRL={s['crl']} EQ={s['eq']}  "
+                    f"LIMIT={s['limit']} SL={s['stop']}  "
+                    f"FVG {s['fvg_bot']}→{s['fvg_top']}",
                     flush=True,
                 )
                 results.append(s)
@@ -54,7 +60,8 @@ def check_all():
     print("-" * 64, flush=True)
     print(
         f"  SUMMARY  scanned={stats['scanned']}  SETUP={stats['SETUP']}  "
-        f"quiet={stats['quiet']}  no_data={stats['no_data']}  error={stats['error']}",
+        f"watching={stats['quiet']}  no_forming={stats['no_forming']}  "
+        f"no_data={stats['no_data']}  error={stats['error']}",
         flush=True,
     )
     print("-" * 64, flush=True)
@@ -62,7 +69,7 @@ def check_all():
 
 
 def select_best(signals):
-    """Dedup by key; allow EURUSD D1 and H4 both (different HTF)."""
+    """Allow same market different HTF (e.g. EURUSD H4 and H1 both)."""
     if not signals:
         return []
     by_key = {}
@@ -74,9 +81,7 @@ def select_best(signals):
     for s in unique:
         mk = f"{s['market']}|{s['htf']}|{s['direction']}"
         cur = by_md.get(mk)
-        if cur is None or s["rank"] < cur["rank"] or (
-            s["rank"] == cur["rank"] and s["age_bars"] < cur["age_bars"]
-        ):
+        if cur is None or s["age_bars"] < cur["age_bars"]:
             by_md[mk] = s
     out = list(by_md.values())
     if len(signals) != len(out):

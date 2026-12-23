@@ -1,10 +1,8 @@
 """
 ================================================================================
   VERTEX VICTOR  ·  EDGE LAB LIVE
-  Turning point. Victor.
-
-  S59 Intrabar CRT + LTF FVG — PRE-RETEST alerts
-  CRH · CRL · EQ · FVG · LIMIT · SL
+  As soon as price sweeps then re-enters [CRL, CRH] → setup armed (no HTF close)
+  H4→M15 + H1→M5
 ================================================================================
 """
 from flask import Flask
@@ -21,10 +19,10 @@ app = Flask(__name__)
 @app.route("/")
 @app.route("/health")
 def health():
-    return "VERTEX VICTOR · S59 Pre-Retest OK", 200
+    return "VERTEX VICTOR · sweep+re-enter OK", 200
 
 
-SCAN_EVERY = 45
+SCAN_EVERY = 25
 ALERT_COOLDOWN = 6 * 3600
 
 
@@ -37,48 +35,53 @@ def format_vv(s):
     colour = "🔴" if is_sell else "🟢"
     arrow = "▼ SELL" if is_sell else "▲ BUY"
     order = "SELL LIMIT" if is_sell else "BUY LIMIT"
+    story = (
+        f"{s['htf']} swept <b>above CRH</b> and price <b>re-entered [CRL, CRH]</b> "
+        "(no close wait)."
+        if is_sell else
+        f"{s['htf']} swept <b>below CRL</b> and price <b>re-entered [CRL, CRH]</b> "
+        "(no close wait)."
+    )
 
     return f"""
-🏆 <b>VERTEX VICTOR</b>  ·  Rank <b>#{s['rank']}</b>
+🏆 <b>VERTEX VICTOR</b>  ·  #{s['rank']}
 
 ━━━━━━━━━━━━━━━━━━━━
 <b>{s['market']}</b>   ·   <b>{s['pair']}</b>
 {colour}  <b>{arrow}</b>
 ━━━━━━━━━━━━━━━━━━━━
 
-CRT range swept & returned. Unmitigated FVG locked.
-Arm the limit <b>before</b> price revisits the zone.
+{story}
+{s['ltf']} FVG locked — arm limit <b>before</b> the retest.
 
-📐 <b>CANDLE RANGE (HTF)</b>
-• CRH (High): {_fmt(s['crh'])}
-• CRL (Low): {_fmt(s['crl'])}
-• <b>EQ mid-line: {_fmt(s['eq'])}</b>
+📐 <b>REFERENCE ({s['htf']})</b>
+• CRH: {_fmt(s['crh'])}
+• CRL: {_fmt(s['crl'])}
+• <b>EQ: {_fmt(s['eq'])}</b>
 • Sweep extreme: {_fmt(s['sweep_extreme'])}
 
-📍 <b>FVG ZONE (LTF)</b>
-• Top: {_fmt(s['fvg_top'])}
-• Bottom: {_fmt(s['fvg_bot'])}
+📍 <b>FVG ({s['ltf']})</b>
+• {_fmt(s['fvg_bot'])} → {_fmt(s['fvg_top'])}
 
-✅ <b>ORDER CARD</b>
-• <b>{order}</b> @ {_fmt(s['limit'])}  (FVG midpoint)
-• Stop Loss: {_fmt(s['stop'])}
-• Target 1 (EQ): {_fmt(s['tp_eq'])}  ·  R:R ≈ {s['rr_eq']}
-• Target 2 (Full): {_fmt(s['tp_full'])}
-• Manage: <b>BE at EQ → trail to FULL</b>
+✅ <b>ORDER</b>
+• <b>{order}</b> @ {_fmt(s['limit'])}
+• SL: {_fmt(s['stop'])}
+• TP1 EQ: {_fmt(s['tp_eq'])}  (≈ {s['rr_eq']}R)
+• TP2 Full: {_fmt(s['tp_full'])}
+• Manage: BE at EQ → trail to FULL
 
-📡 Last: {_fmt(s['last'])}  ·  FVG age: {s['age_bars']} bar(s)
-
-🔥 Place the limit now. Do not chase a spent zone.
+📡 Live: {_fmt(s['last'])}  ·  FVG age {s['age_bars']} {s['ltf']} bar(s)
+⚠️ {s['htf']} still forming — manage risk yourself.
 """.strip()
 
 
 def run_loop():
     print("=" * 64, flush=True)
     print("  ██  VERTEX VICTOR  ·  EDGE LAB LIVE  ██", flush=True)
-    print("  Turning point. Victor.  ·  roll · mid · BE@EQ→FULL", flush=True)
+    print("  Sweep → re-enter [CRL,CRH] → armed  ·  NO HTF close", flush=True)
     print("=" * 64, flush=True)
     for r in ROUTES:
-        print(f"  #{r['rank']:02d}  {r['market']:7s}  {r['label']}", flush=True)
+        print(f"  #{r['rank']}  {r['market']:7s}  {r['label']}", flush=True)
     print(f"  Poll    : every {SCAN_EVERY}s", flush=True)
     print("=" * 64, flush=True)
 
@@ -101,28 +104,25 @@ def run_loop():
                 last_scan = now
 
                 if not signals:
-                    print("  No fresh pre-retest setup this cycle.", flush=True)
+                    print("  No armed setup this cycle.", flush=True)
                 for s in signals:
                     key = s["key"]
                     if now - last_alert.get(key, 0) > ALERT_COOLDOWN:
                         if send_alert(format_vv(s)):
                             last_alert[key] = now
                             print(
-                                f"  ★ TELEGRAM  #{s['rank']} {s['market']} "
-                                f"{s['pair']} {s['direction']} LIMIT {s['limit']}",
+                                f"  ★ TELEGRAM  {s['market']} {s['pair']} "
+                                f"{s['direction']} LIMIT {s['limit']}",
                                 flush=True,
                             )
                     else:
                         remain = int(ALERT_COOLDOWN - (now - last_alert.get(key, 0)))
-                        print(
-                            f"  · cooldown  #{s['rank']} {s['market']}  {remain // 60}m",
-                            flush=True,
-                        )
+                        print(f"  · cooldown  {s['market']} {s['htf']}  {remain // 60}m", flush=True)
                 print(f"  Next poll in ~{SCAN_EVERY}s", flush=True)
-            time.sleep(8)
+            time.sleep(6)
         except Exception as e:
             print(f"  LOOP ERROR: {e}", flush=True)
-            time.sleep(20)
+            time.sleep(15)
 
 
 if __name__ == "__main__":
